@@ -20,8 +20,8 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
   支持 `AA 55` 重同步。
 - **双链路**：云台命令只接受来自 PI 链路，底盘命令只接受来自 BT 链路；走错链路回
   `ERROR(WRONG_LINK)`，不会执行。
-- **自定义消息**：PI 可发 `CUSTOM_MESSAGE(0x06)`（UTF-8，0..63 字节，无 NUL），
-  固件原样转发到 BT 链路供手机显示；没有 ACK/重传，BT 发送队列满时丢弃。
+- **自定义消息**：PI 与 BT 都可发 `CUSTOM_MESSAGE(0x06)`（UTF-8，0..63 字节，
+  无 NUL），固件原样转发到另一条链路；没有 ACK/重传，目标链路发送队列满时丢弃。
 - **互斥仲裁**：owner 取值为 NONE / GIMBAL / CHASSIS / ESTOP_FAULT；云台运动期间
   底盘非零速度被拒绝，底盘运动或未完全停止期间云台命令被拒绝。
 - **四轮底盘**：`SET_VELOCITY` 的 vx/vy/omega 经斜坡与准入后交给 `ChassisPort`，
@@ -46,7 +46,7 @@ cmake --build --preset Debug
 
 产物：`build/Debug/Fusai.elf`。Release 构建把 preset 换成 `Release`。
 最近一次 Debug 构建（2026-11-15，arm-none-eabi-gcc 13.3.1）占用 RAM 37840 B、
-Flash 55796 B（分别约 28.9% / 10.6%，具体数值以构建输出为准）。
+Flash 55832 B（分别约 28.9% / 10.6%，具体数值以构建输出为准）。
 
 ## 树莓派 Python SDK
 
@@ -72,8 +72,8 @@ chassis = FusaiClient(
 在错误链路上调用云台/底盘方法会抛出 `WrongLinkError`，不会发出帧。两条链路各有
 独立的 `GIMBAL_STATUS` / `CHASSIS_STATUS` 回调与等待方法。SDK 还保留十字路点、
 最小二乘雅可比估计等标定辅助工具，但固件当前不提供标定命令，也不写 Flash。
-SDK 0.4.0 已封装 `CUSTOM_MESSAGE(0x06)`：树莓派用 `send_custom_message()` 发送，
-手机端用 `on_custom_message` 回调或 `wait_custom_message()` 接收。
+SDK 0.5.0 已封装 `CUSTOM_MESSAGE(0x06)`：两条链路都用 `send_custom_message()`
+发送，对端用 `on_custom_message` 回调或 `wait_custom_message()` 接收。
 
 ~~~bash
 cd sdk
@@ -232,8 +232,8 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
   底盘只有四轮编码器测速，没有里程计、IMU 或电流反馈。
 - 电机没有电流采样和堵转/过热保护；速度上限由 `MOTOR_MAX_RPM`（100 RPM，约
   0.47 m/s）限制。
-- `CUSTOM_MESSAGE` 是 best-effort 透传：没有序号、ACK 和重传，固件不校验 UTF-8，
-  BT 发送队列满时静默丢弃。
+- `CUSTOM_MESSAGE` 是 best-effort 双向透传：没有序号、ACK 和重传，固件不校验
+  UTF-8，目标链路发送队列满时静默丢弃。
 - 急停中的“激光关闭”未实现：仓库没有激光驱动。
 - 云台到达目标不会额外发送异步 ACK，上位机通过 `GIMBAL_STATUS` 中的实际角度判断。
 - 2.0 不包含标定、零点和 Flash 持久化；云台使用 `APP_GIMBAL_*` 固定限位。

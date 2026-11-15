@@ -48,7 +48,7 @@ typedef enum {
     PROTO_CMD_SET_VELOCITY = 0x03,
     PROTO_CMD_SET_MODE = 0x04,
     PROTO_CMD_SET_TARGET_STREAM = 0x05,
-    /* PI -> STM32 inbound only; the firmware relays it unchanged to BT. */
+    /* Custom string relayed unchanged between the PI and BT links. */
     PROTO_CMD_CUSTOM_MESSAGE = 0x06,
     PROTO_CMD_HEARTBEAT = 0x10,
     /* 0x11 was CALIBRATE in 1.2; reserved since 1.3. */

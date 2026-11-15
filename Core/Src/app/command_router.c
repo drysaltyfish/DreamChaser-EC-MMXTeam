@@ -175,12 +175,15 @@ static void HandleSetVelocity(proto_link_t link, const ProtoFrame* frame, uint32
     ReplyVelocity(link, message.seq, &outcome);
 }
 
-/* A CUSTOM_MESSAGE from the PI is forwarded unchanged to the BT link. The
- * relay is best effort: the message has no sequence and no ACK, and a full BT
- * transmit queue drops it. The BT link cannot send this command back;
- * CommandAllowedOnLink() rejects it with WRONG_LINK. */
-static void HandleCustomMessage(const ProtoFrame* frame) {
-    (void)TxQueue_Send(PROTO_LINK_BT, frame);
+/* CUSTOM_MESSAGE is relayed unchanged to the other link. The relay is best
+ * effort: the message has no sequence and no ACK, and a full transmit queue
+ * drops it. */
+static void HandleCustomMessage(proto_link_t link, const ProtoFrame* frame) {
+    if (link == PROTO_LINK_PI) {
+        (void)TxQueue_Send(PROTO_LINK_BT, frame);
+    } else if (link == PROTO_LINK_BT) {
+        (void)TxQueue_Send(PROTO_LINK_PI, frame);
+    }
 }
 
 static void HandleSetMode(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
@@ -230,7 +233,7 @@ static bool CommandAllowedOnLink(proto_link_t link, uint8_t command) {
     }
     if (link == PROTO_LINK_BT) {
         return command == PROTO_CMD_SET_VELOCITY || command == PROTO_CMD_SET_MODE ||
-               command == PROTO_CMD_HEARTBEAT;
+               command == PROTO_CMD_CUSTOM_MESSAGE || command == PROTO_CMD_HEARTBEAT;
     }
     return false;
 }
@@ -291,7 +294,7 @@ void CommandRouter_HandleFrame(proto_link_t link, const ProtoFrame* frame, uint3
         break;
 
     case PROTO_CMD_CUSTOM_MESSAGE:
-        HandleCustomMessage(frame);
+        HandleCustomMessage(link, frame);
         break;
 
     case PROTO_CMD_SET_MODE:
