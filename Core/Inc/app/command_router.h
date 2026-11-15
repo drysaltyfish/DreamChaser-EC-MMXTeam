@@ -9,7 +9,9 @@
  * Dispatches one decoded command frame from one physical link.
  *
  * All replies go back to the link that carried the command, through its
- * transmit queue. This function runs only in the command task.
+ * transmit queue. CUSTOM_MESSAGE is the exception: a frame from the PI is
+ * relayed unchanged to the BT transmit queue. This function runs only in the
+ * command task.
  */
 void CommandRouter_HandleFrame(proto_link_t link, const ProtoFrame* frame, uint32_t now);
 

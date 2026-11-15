@@ -26,6 +26,9 @@
 /* Maximum waypoints accepted by one SET_TARGET_STREAM command. */
 #define PROTO_STREAM_MAX 10u
 
+/** Maximum CUSTOM_MESSAGE payload length, in bytes (UTF-8, no terminator). */
+#define PROTO_CUSTOM_MESSAGE_MAX PROTO_DATA_MAX
+
 /**
  * Physical link carrying one protocol endpoint.
  *
@@ -45,6 +48,8 @@ typedef enum {
     PROTO_CMD_SET_VELOCITY = 0x03,
     PROTO_CMD_SET_MODE = 0x04,
     PROTO_CMD_SET_TARGET_STREAM = 0x05,
+    /* PI -> STM32 inbound only; the firmware relays it unchanged to BT. */
+    PROTO_CMD_CUSTOM_MESSAGE = 0x06,
     PROTO_CMD_HEARTBEAT = 0x10,
     /* 0x11 was CALIBRATE in 1.2; reserved since 1.3. */
     PROTO_CMD_READY = 0x80,

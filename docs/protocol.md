@@ -154,6 +154,7 @@ AA 00 00 AA 00 00。接收端按上面的规则还原。
 | 0x03 | SET_VELOCITY | 拒绝 | 允许 | 底盘速度 |
 | 0x04 | SET_MODE | 允许 | 允许 | mode 0/3 两链路；mode 1 仅 PI |
 | 0x05 | SET_TARGET_STREAM | 允许 | 拒绝 | 云台路点序列 |
+| 0x06 | CUSTOM_MESSAGE | 允许 | 拒绝 | 自定义字符串，原样转发到 BT（见 4.9） |
 | 0x10 | HEARTBEAT | 允许 | 允许 | 链路心跳 |
 | 0x11 | 保留 | 拒绝 | 拒绝 | 1.2 的 CALIBRATE，收到回 UNKNOWN_CMD |
 
@@ -175,12 +176,15 @@ AA 00 00 AA 00 00。接收端按上面的规则还原。
 CHASSIS_STATUS 和 MOTOR_STATUS 只从 BT 发出；但两个状态帧携带同一组链路健康标志，
 所以 PI 也能看到蓝牙链路是否丢失，反之亦然。
 
+0x06 CUSTOM_MESSAGE 是唯一跨链路转发的命令：PI 侧是入站命令，BT 侧只作为出站帧
+出现，固件不改写命令码、DATA 和长度（见 4.9）。
+
 ### 3.3 READY 能力位
 
 | 位 | 名称 | 含义 |
 | ---: | --- | --- |
 | 0 | HAS_GIMBAL | 固件包含云台 |
-| 1 | HAS_CHASSIS | 固件包含底盘执行链（当前为 MotorA） |
+| 1 | HAS_CHASSIS | 固件包含四轮全向底盘执行链 |
 | 2 | HAS_MOTOR_TELEMETRY | 固件包含四轮转速遥测 |
 
 当前固件：
@@ -286,9 +290,29 @@ DATA 长度必须为 0。收到后只刷新该链路自己的心跳时间，不�
 | 7..8 | i16 | rpm_D | D 轮实时转速，RPM |
 
 DATA 长度固定为 9，只从 BT 链路发送。mask 的 bit4..bit7 保留为 0；没有对应电机的
-位为 0，转速字段填 0。当前硬件只实现 MotorA，因此 mask 为 0x01，B/C/D 为占位。
+位为 0，转速字段填 0。当前四轮都有编码器反馈，mask 固定为 0x0F。
 固件每 100 ms 发送一次 MOTOR_STATUS（10 Hz）。它是单向周期上报，不需要 ACK，
 也不占序号。
+
+### 4.9 CUSTOM_MESSAGE (0x06)
+
+| 偏移 | 类型 | 字段 | 说明 |
+| ---: | --- | --- | --- |
+| 0..n | u8 | text | UTF-8 字符串，0..63 字节，不带 NUL 结尾 |
+
+DATA 长度为 0..63，帧层不再做其它校验。PI 链路收到的 CUSTOM_MESSAGE 会原样转发
+到 BT 链路：CMD、DATA 和长度都不变，只重新计算 CRC 和转义。手机侧收到的是同一帧，
+可以直接按 UTF-8 解码显示。
+
+- 该命令没有序号、没有 ACK，也不参与运动仲裁；转发是 best effort。BT 发送队列
+  （深度 8）满时整帧丢弃，不回 ERROR，也不影响云台/底盘状态。
+- 固件不校验 UTF-8；长度上限由帧层的 `PROTO_DATA_MAX = 63` 决定。
+- BT 链路向 STM32 发送 0x06 会回 `ERROR(WRONG_LINK)`，避免手机侧形成回环。
+- 0x06 是 2.0 的可选扩展命令；不认识它的旧客户端忽略收到的 0x06 帧即可，
+  其它 2.0 命令与状态帧不受影响。
+
+例如字符串 `hi`（`0x68 0x69`）对应的完整帧为
+`AA 55 03 06 68 69 0F 8F 0D`。
 
 ## 5. 应答与错误
 
@@ -623,10 +647,12 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 | 停止阈值 | 0.0005 |
 
 - 输出通过 ChassisPort_Apply(vx, vy, omega) 交给底盘执行层。
-- 当前 ChassisPort_Apply 只把 vx 映射到 MotorA.target_rpm（vx×110），MotorA 由
-  10 ms PID 闭环；MotorB/C/D 和 Vehicle_SetVelocity 尚未实现。
-- BT 的 READY 始终声明 HAS_CHASSIS；没有独立的底盘使能开关。vy/omega 会被
-  协议接受并参与斜坡与状态输出，但在接入完整底盘前不驱动任何电机。
+- ChassisPort_Apply 调用 Vehicle_SetVelocity：归一化三轴先映射到物理速度
+  （约 ±0.47 m/s 平移、±1.62 rad/s 旋转），再按全向轮运动学解算 A/B/C/D 四轮
+  RPM，某轮超限时四轮等比例缩放；每轮由 10 ms PID 闭环，经 TIM8 PWM 驱动。
+- 轮位映射为 A=右后、B=右前、C=左前、D=左后；轮径 45 mm，LX=135.71 mm、
+  LY=155.0 mm。参数在 vehicle.h / motor.c / vehicle.c，换车后需重新核对。
+- BT 的 READY 始终声明 HAS_CHASSIS；没有独立的底盘使能开关。
 - 三轴分别按加速/减速/反向/急停选择加速度，不再共用 vx 的加速度。
 - 全零命令立即把目标设为 0，输出按正常减速度下降；完全停止后 owner 释放。
 
@@ -682,6 +708,8 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 - 通过 BLE GATT 连接模块地址（例如 `F0:72:D1:80:FB:EB`），使用 vendor 服务
   `0000ffe0-...` 和特征 `0000ffe1-...`；该特征同时支持 write 和 notify，
   写入帧、从 notify 读回帧。不需要 PIN 配对，也没有波特率设置。
+- 可能随时收到 PI 转发的 CUSTOM_MESSAGE(0x06)：按 UTF-8 解码显示即可，不要回
+  ACK，也不要把它当作速度命令。
 - 发送 HEARTBEAT 维持链路；收到 READY 后按 300 ms 速度超时持续发送 SET_VELOCITY，
   或主动发全零停车。
 - 断开连接时无法发全零命令，固件会在 500 ms 心跳超时后按最大减速度停车。
@@ -703,7 +731,8 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 - 处理 0xAA 0x55 重同步；串口噪声可能制造假 SOF。
 - 维护接收超时；一帧内超过约 10 ms 没有新字节可以丢弃半帧。
 - 对 GIMBAL_STATUS 的 pan/tilt 做低通或直接使用；它们是模型值，不是编码器值。
-- MOTOR_STATUS 每 100 ms 独立发送；按 present_mask 过滤占位轮，不要假设四轮都有反馈。
+- MOTOR_STATUS 每 100 ms 独立发送；按 present_mask 过滤轮位（当前为 0x0F）。
+- CUSTOM_MESSAGE(0x06) 没有序号和 ACK；收到时按 UTF-8 解码即可，未知 CMD 只记录或忽略。
 - 不要依赖“到达目标”的异步 ACK；用 GIMBAL_STATUS 的 pan/tilt 与目标比较，
   或等待 1 s 周期状态。
 
@@ -719,7 +748,7 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 | chassis | 3 | 256 | 20 ms 底盘步进、速度超时、减速 |
 | tx_pi / tx_bt | 2 | 256 | 各自的发送队列、编码、阻塞发送 |
 | telemetry | 1 | 256 | 两条链路的状态与 READY、10 Hz 电机遥测 |
-| motor（既有） | 4 | 256 | 10 ms 电机 PID 与转速遥测 |
+| motor | 4 | 512 | 10 ms 四轮编码器采样、滤波与 PID |
 
 ### 12.2 数据流
 
@@ -744,9 +773,9 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 ## 13. 已知差距
 
 - GimbalPort 是空实现，尚未接入实际伺服/步进驱动；actual 是模型积分值。
-- ChassisPort 目前只驱动 MotorA；MotorB/C/D 和 Vehicle_SetVelocity 尚未实现。
-- MotorB/C/D 尚未实现：MOTOR_STATUS 只置位 A 的 mask 位，B/C/D 报 0。
-- MotorA 有编码器反馈和 10 ms PID 闭环；B/C/D 无反馈。
+- 底盘的轮径、轮距、轮位映射、编码器方向和左右轮符号是实车标定常量，换车或
+  改接线后必须重新核对；底盘只有四轮编码器测速，没有里程计、IMU 或电流反馈。
+- 电机没有电流采样和堵转/过热保护；速度上限为 100 RPM（约 0.47 m/s）。
 - 急停不操作激光：仓库没有激光驱动。
 - 不包含标定、零点和持久化；云台只有固定机械限位。
 - 云台到达目标没有异步 ACK；只能通过 GIMBAL_STATUS 观察。
@@ -754,6 +783,8 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 - 没有宿主机单元测试环境；当前以目标板编译和 SDK 单测验证为主。
 - 命令队列溢出会计入 err_count，但不会逐帧发 ERROR。
 - TxQueue 发送失败只内部计数，未计入 err_count。
+- CUSTOM_MESSAGE 只做原样透传：无 ACK、无重传、不校验 UTF-8，BT 发送队列满时
+  静默丢弃；READY 能力位不声明该功能，SDK 0.3.0 也尚未封装。
 - BLE 连接只能由主机发起；STM32 不能主动重连蓝牙。
 
 ## 14. TODO
@@ -761,7 +792,8 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 - 接入云台编码器或回零开关，建立可信的绝对角度来源。
 - 设计并实现逻辑零点、软限位和标定流程；标定数据再考虑持久化。
 - 接入实际 GimbalPort（伺服/步进）并验证方向、限位和失能行为。
-- 实现 MotorB/C/D，接入 Vehicle_SetVelocity 并验证底盘闭环。
+- 验证四轮底盘的实车方向、轮径/轮距与 PID 参数。
+- 在 SDK 和手机端加入 CUSTOM_MESSAGE 的收发接口。
 - 增加激光驱动，并把急停扩展到激光关闭。
 - 评估 IWDG 与任务心跳的配合。
 - 增加宿主机单元测试（motion_arbiter、codec、decoder 可脱离 HAL 测试）。
