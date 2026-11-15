@@ -72,8 +72,8 @@ chassis = FusaiClient(
 在错误链路上调用云台/底盘方法会抛出 `WrongLinkError`，不会发出帧。两条链路各有
 独立的 `GIMBAL_STATUS` / `CHASSIS_STATUS` 回调与等待方法。SDK 还保留十字路点、
 最小二乘雅可比估计等标定辅助工具，但固件当前不提供标定命令，也不写 Flash。
-当前固定的 SDK 0.3.0 尚未封装 `CUSTOM_MESSAGE(0x06)`；树莓派可按帧格式自行
-编码发送，手机端需要自行处理收到的 0x06 帧。
+SDK 0.4.0 已封装 `CUSTOM_MESSAGE(0x06)`：树莓派用 `send_custom_message()` 发送，
+手机端用 `on_custom_message` 回调或 `wait_custom_message()` 接收。
 
 ~~~bash
 cd sdk
@@ -233,7 +233,7 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
 - 电机没有电流采样和堵转/过热保护；速度上限由 `MOTOR_MAX_RPM`（100 RPM，约
   0.47 m/s）限制。
 - `CUSTOM_MESSAGE` 是 best-effort 透传：没有序号、ACK 和重传，固件不校验 UTF-8，
-  BT 发送队列满时静默丢弃；SDK 0.3.0 也还没有对应接口。
+  BT 发送队列满时静默丢弃。
 - 急停中的“激光关闭”未实现：仓库没有激光驱动。
 - 云台到达目标不会额外发送异步 ACK，上位机通过 `GIMBAL_STATUS` 中的实际角度判断。
 - 2.0 不包含标定、零点和 Flash 持久化；云台使用 `APP_GIMBAL_*` 固定限位。
