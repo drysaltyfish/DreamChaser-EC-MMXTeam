@@ -46,6 +46,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Core/Src/driver/motor.c
+    Core/Src/driver/servo.c
     Core/Src/driver/uart_connection.c
     Core/Src/tasks/default_task.c
     Core/Src/control/pid.c

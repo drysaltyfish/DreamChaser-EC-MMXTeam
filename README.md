@@ -11,6 +11,7 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
 - 底盘链路：UART5（PC12 TX / PD2 RX），115200 8N1，DMA Circular
 - 控制周期：云台、底盘各 50 Hz；四轮电机编码器闭环 100 Hz（10 ms）
 - 底盘执行：TIM8 四路 PWM（约 20 kHz）+ IN2 方向，TIM1–TIM4 正交编码器
+- 云台执行：TIM9 CH1/CH2（PE5/PE6），50 Hz，500–2500 µs 舵机脉冲
 - 协议：帧格式、命令、状态机与对接说明见 [docs/protocol.md](docs/protocol.md)
 
 ## 功能概览
@@ -27,13 +28,15 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
 - **四轮底盘**：`SET_VELOCITY` 的 vx/vy/omega 经斜坡与准入后交给 `ChassisPort`，
   `Vehicle_SetVelocity` 完成全向轮运动学解算和四轮统一限幅，输出 A/B/C/D 的
   RPM 目标；每轮 10 ms 编码器测速 + PID 闭环，经 TIM8 PWM 与 IN2 方向脚驱动。
+- **云台舵机**：`GimbalPort` 把 pan/tilt 线性映射到 TIM9 CH1/CH2 的 500–2500 µs
+  脉冲，50 Hz；急停/释放/PI 掉线时两路输出归零。
 - **安全**：`SET_MODE(3)` 在解析层立即急停，不进入命令队列；速度 300 ms 超时；
   每条链路独立心跳（500 ms），PI 掉线只释放云台，BT 掉线按最大减速度停车。
 - **遥测**：PI 收 `GIMBAL_STATUS`（1 Hz/变化），BT 收 `CHASSIS_STATUS`
   （10 Hz/变化）和 `MOTOR_STATUS`（10 Hz，四轮 `present_mask = 0x0F`）。
 - **可配置**：串口绑定、DMA/环形缓冲、任务优先级/栈、队列深度、控制周期、超时、
-  云台限位和底盘加速度集中在 `Core/Inc/app/app_config.h`；轮距/轮径、编码器方向、
-  PID 增益和电机上限在 `vehicle.h` / `motor.c`。
+  云台限位和底盘加速度集中在 `Core/Inc/app/app_config.h`；舵机脉冲端点在
+  `gimbal_port.c`，轮距/轮径、编码器方向、PID 增益和电机上限在 `vehicle.h` / `motor.c`。
 
 ## 构建
 
@@ -45,8 +48,8 @@ cmake --build --preset Debug
 ~~~
 
 产物：`build/Debug/Fusai.elf`。Release 构建把 preset 换成 `Release`。
-最近一次 Debug 构建（2026-11-15，arm-none-eabi-gcc 13.3.1）占用 RAM 47232 B、
-Flash 56092 B（分别约 36.0% / 10.7%，具体数值以构建输出为准）。
+最近一次 Debug 构建（2026-11-15，arm-none-eabi-gcc 13.3.1）占用 RAM 47304 B、
+Flash 56860 B（分别约 36.1% / 10.8%，具体数值以构建输出为准）。
 
 ## 树莓派 Python SDK
 
@@ -96,6 +99,7 @@ Core/
     motor.h      四轮电机、编码器、PID 接口
     vehicle.h    全向轮几何常量与运动学接口
     pid.h        PID 接口
+    servo.h      TIM9 云台舵机接口
     uart_connection.h  串口传输层接口
   Src/
     app/         对应 app 层实现
@@ -103,7 +107,7 @@ Core/
     motion/      对应 motion 层实现
     protocol/    对应 protocol 层实现
     utils/       对应 utils 层实现
-    driver/      UART 传输层、电机驱动（PWM/方向/编码器/PID 任务）
+    driver/      UART 传输层、电机驱动、TIM9 舵机驱动
     tasks/       FreeRTOS 启动任务
     main.c       CubeMX 外设初始化、时钟、TIM10 10 ms 中断
 docs/
@@ -168,6 +172,23 @@ DMA 尺寸、任务优先级/栈、队列深度、控制周期、超时、云台
   计数取反标志、PID 增益）集中在 `Core/Src/driver/motor.c`，轮位映射与左右轮
   符号在 `Core/Src/control/vehicle.c`；换车或改接线后先核对这两处以及实车转向。
 
+## 云台舵机（TIM9）
+
+`GimbalPort` 现在驱动 TIM9 的两路舵机：
+
+- TIM9_CH1 / PE5：`GIMBAL_YAW`（pan）
+- TIM9_CH2 / PE6：`GIMBAL_PITCH`（tilt）
+- 50 Hz：PSC = 168-1、ARR = 20000-1；167.936 MHz / 168 / 20000 ≈ 49.98 Hz，
+  比较值 1 个计数约 1.0004 µs
+- 比较值就是脉宽微秒数：500..2500；`Servo_SetPulse()` 会钳位到该范围
+- `GimbalPort_Init()` 以 0% 占空比起动两路 PWM，舵机保持无脉冲；收到云台命令后
+  由 `GimbalPort_Write()` 线性输出：pan -90..90° → 500..2500 µs，
+  tilt 0..90° → 500..2500 µs
+- `GimbalPort_Disable()`（急停/释放/PI 掉线）把两路比较值清零，舵机失去脉冲
+- 两个轴的脉冲端点写在 `Core/Src/app/gimbal_port.c` 顶部；如果俯仰机构只使用
+  1500..2500 µs，改 `GIMBAL_PITCH_PULSE_MIN_US` 即可
+- `servo.h` / `driver/servo.c` 也提供 `Servo_SetPulse()`，可以直接测试单个舵机
+
 ## 运行概览
 
 上电后 `StartDefaultTask` 调用 `App_Init()` 并自删除。`App_Init()` 初始化运动
@@ -205,8 +226,9 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
 
 ## 已知限制
 
-- `GimbalPort` 目前是空实现，需要接入实际伺服/步进驱动；`actual_pan/actual_tilt`
-  是模型积分值，不是编码器反馈。
+- 云台舵机使用 500..2500 µs 线性映射，脉冲端点按标准舵机假设；实际机械行程、
+  方向和限位需要在 `gimbal_port.c` / `app_config.h` 中校准。`actual_pan/actual_tilt`
+  仍是模型积分值，没有编码器反馈。
 - 底盘的轮径、轮距、轮位映射、编码器方向和左右轮符号都是实车标定常量
   （`vehicle.h`、`motor.c` 与 `vehicle.c`），换车或改接线后必须重新核对；
   底盘只有四轮编码器测速，没有里程计、IMU 或电流反馈。

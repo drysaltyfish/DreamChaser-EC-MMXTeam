@@ -46,6 +46,7 @@ extern TIM_HandleTypeDef htim2;
 extern TIM_HandleTypeDef htim3;
 extern TIM_HandleTypeDef htim4;
 extern TIM_HandleTypeDef htim8;
+extern TIM_HandleTypeDef htim9;
 extern TIM_HandleTypeDef htim10;
 /* USER CODE END EC */
 
@@ -64,6 +65,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define GIMBAL_YAW_Pin GPIO_PIN_5
+#define GIMBAL_YAW_GPIO_Port GPIOE
+#define GIMBAL_PITCH_Pin GPIO_PIN_6
+#define GIMBAL_PITCH_GPIO_Port GPIOE
 #define MOTORB_ENC_B_Pin GPIO_PIN_5
 #define MOTORB_ENC_B_GPIO_Port GPIOA
 #define MOTORC_ENC_B_Pin GPIO_PIN_6
