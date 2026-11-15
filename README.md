@@ -1,11 +1,10 @@
 # Fusai
 
-STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **v2.0 双链路
+STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **v2.1 双链路
 互斥运动协议**。树莓派通过 USART3 只控制云台，BLE 4.0 蓝牙模块（`hc05V2.3_le`）
 通过 UART5 只控制四轮全向底盘；
 两条链路共用同一个运动仲裁器，云台和底盘不能同时运动。仓库同时提供 Python SDK
-（[sdk/](sdk/README.md)）、Windows 蓝牙底盘测试台（[sdk/tests/](sdk/tests/README.md)）
-和完整的协议说明（[docs/protocol.md](docs/protocol.md)）。
+（[sdk/](sdk/README.md)）和完整的协议说明（[docs/protocol.md](docs/protocol.md)）。
 
 - MCU：STM32F407VETx，167.936 MHz（12.288 MHz HSE），512 KB Flash / 128 KB SRAM
 - 云台链路：USART3（PB10 TX / PB11 RX），115200 8N1，DMA Circular
@@ -20,8 +19,9 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
   支持 `AA 55` 重同步。
 - **双链路**：云台命令只接受来自 PI 链路，底盘命令只接受来自 BT 链路；走错链路回
   `ERROR(WRONG_LINK)`，不会执行。
-- **自定义消息**：PI 与 BT 都可发 `CUSTOM_MESSAGE(0x06)`（UTF-8，0..63 字节，
-  无 NUL），固件原样转发到另一条链路；没有 ACK/重传，目标链路发送队列满时丢弃。
+- **自定义消息**：PI 与 BT 都可发 `CUSTOM_MESSAGE(0x06)`（DATA = flag + 最多
+  240 字节 body），固件原样转发到另一条链路；flag 为 LOG / PUZZLE_DETAIL。没有
+  ACK/重传，目标链路发送队列满时丢弃。
 - **互斥仲裁**：owner 取值为 NONE / GIMBAL / CHASSIS / ESTOP_FAULT；云台运动期间
   底盘非零速度被拒绝，底盘运动或未完全停止期间云台命令被拒绝。
 - **四轮底盘**：`SET_VELOCITY` 的 vx/vy/omega 经斜坡与准入后交给 `ChassisPort`，
@@ -45,12 +45,12 @@ cmake --build --preset Debug
 ~~~
 
 产物：`build/Debug/Fusai.elf`。Release 构建把 preset 换成 `Release`。
-最近一次 Debug 构建（2026-11-15，arm-none-eabi-gcc 13.3.1）占用 RAM 37840 B、
-Flash 55832 B（分别约 28.9% / 10.6%，具体数值以构建输出为准）。
+最近一次 Debug 构建（2026-11-15，arm-none-eabi-gcc 13.3.1）占用 RAM 47232 B、
+Flash 56092 B（分别约 36.0% / 10.7%，具体数值以构建输出为准）。
 
 ## 树莓派 Python SDK
 
-`sdk/` 是用 uv 管理的 Python 包 `fusai-sdk`，实现同一套 2.0 帧、命令、序号与
+`sdk/` 是用 uv 管理的 Python 包 `fusai-sdk`，实现同一套 2.1 帧、命令、序号与
 错误语义。SDK 是独立仓库（[DreamChaser-EC-SDK-MMXTeam](https://github.com/drysaltyfish/DreamChaser-EC-SDK-MMXTeam)），
 在本仓库中以 git submodule 固定版本；克隆父仓库后先执行：
 
@@ -72,8 +72,9 @@ chassis = FusaiClient(
 在错误链路上调用云台/底盘方法会抛出 `WrongLinkError`，不会发出帧。两条链路各有
 独立的 `GIMBAL_STATUS` / `CHASSIS_STATUS` 回调与等待方法。SDK 还保留十字路点、
 最小二乘雅可比估计等标定辅助工具，但固件当前不提供标定命令，也不写 Flash。
-SDK 0.5.0 已封装 `CUSTOM_MESSAGE(0x06)`：两条链路都用 `send_custom_message()`
-发送，对端用 `on_custom_message` 回调或 `wait_custom_message()` 接收。
+SDK 0.6.0 已封装 `CUSTOM_MESSAGE(0x06)`：LOG 用 `send_log()` / `on_custom_message`，
+PUZZLE_DETAIL 用 `request_puzzle_detail()` / `on_puzzle_request` /
+`wait_puzzle_detail()`，一棵完整迷宫走一帧、不分片。
 
 ~~~bash
 cd sdk
@@ -82,26 +83,6 @@ uv run pytest
 ~~~
 
 用法、心跳/序号恢复规则与示例见 [sdk/README.md](sdk/README.md)。
-
-## Windows 测试图形界面
-
-`sdk/tests/gui.py` 是 Tkinter 蓝牙底盘测试台，固定使用 `Link.BT`，提供
-`vx` / `vy` / `wz` 滑块、电机实时转速面板、模式/安全按钮，以及逐帧收发日志
-（可暂停、过滤心跳、保存 TSV）。连接栏是“BLE 设备”下拉框，显示附近及 Windows
-已记录的 BLE 设备，名称后标注“已连接 / 串口”（例如
-`原神？启动！（已连接 / 串口） [F0:72:D1:80:FB:EB]`），不会混入普通串口。已连接且
-带 FFE0/Nordic 串口服务的设备会排在最前并自动选中。点“扫描”会搜索约 10 秒；也可以
-直接输入地址。模块是 `hc05V2.3_le`（BLE 4.0 透传，没有 SPP），Windows 不需要先配对，
-选中后直接“连接”。
-
-~~~bash
-cd sdk
-uv sync
-uv run python tests/gui.py --port F0:72:D1:80:FB:EB
-~~~
-
-不打开 BLE、只检查界面：`uv run python tests/gui.py --self-test`。安全说明和界面
-细节见 [sdk/tests/README.md](sdk/tests/README.md)。
 
 ## 目录结构
 
@@ -128,7 +109,6 @@ Core/
 docs/
   protocol.md    协议与上位机对接说明
 sdk/             上位机 Python SDK（独立仓库，git submodule）
-  tests/gui.py   Windows Tkinter 蓝牙底盘测试台
 ~~~
 
 分层依赖方向：`app → motion → protocol/utils`，`app → control`（运动学与 PID），
@@ -196,12 +176,12 @@ DMA 尺寸、任务优先级/栈、队列深度、控制周期、超时、云台
 
 | 任务 | 优先级 | 栈（words） | 职责 |
 | --- | ---: | ---: | --- |
-| link_pi / link_bt | 5 | 320 | 各自的 UART 接收、协议解析、心跳直通、急停优先处理 |
-| command | 4 | 384 | 共享命令队列分发、心跳超时检查 |
+| link_pi / link_bt | 5 | 512 | 各自的 UART 接收、协议解析、心跳直通、急停优先处理 |
+| command | 4 | 512 | 共享命令队列分发、心跳超时检查 |
 | gimbal | 3 | 256 | 云台 50 Hz 步进 |
 | chassis | 3 | 256 | 底盘 50 Hz 步进、速度超时、减速 |
-| tx_pi / tx_bt | 2 | 256 | 各自的发送队列编码与串口发送 |
-| telemetry | 1 | 256 | 两链路 READY/状态、10 Hz 电机遥测 |
+| tx_pi / tx_bt | 2 | 512 | 各自的发送队列编码与串口发送 |
+| telemetry | 1 | 384 | 两链路 READY/状态、10 Hz 电机遥测 |
 | motor | 4 | 512 | 10 ms 四轮编码器采样、滤波与 PID，由 `Motor_Init()` 创建，TIM10 中断唤醒 |
 
 上电后两条链路各发送一次 3 字节 `READY`：PI 的 flags 为 `HAS_GIMBAL`，BT 的
@@ -232,11 +212,11 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
   底盘只有四轮编码器测速，没有里程计、IMU 或电流反馈。
 - 电机没有电流采样和堵转/过热保护；速度上限由 `MOTOR_MAX_RPM`（100 RPM，约
   0.47 m/s）限制。
-- `CUSTOM_MESSAGE` 是 best-effort 双向透传：没有序号、ACK 和重传，固件不校验
-  UTF-8，目标链路发送队列满时静默丢弃。
+- `CUSTOM_MESSAGE` 是 best-effort 双向透传：DATA 上限 241 字节（flag + 240 body），
+  没有序号、ACK、重传或分片，固件不校验 UTF-8，目标链路发送队列满时静默丢弃。
 - 急停中的“激光关闭”未实现：仓库没有激光驱动。
 - 云台到达目标不会额外发送异步 ACK，上位机通过 `GIMBAL_STATUS` 中的实际角度判断。
-- 2.0 不包含标定、零点和 Flash 持久化；云台使用 `APP_GIMBAL_*` 固定限位。
+- 2.1 不包含标定、零点和 Flash 持久化；云台使用 `APP_GIMBAL_*` 固定限位。
   后续工作见 [docs/protocol.md](docs/protocol.md) 的 TODO 一节。
 - 未启用独立看门狗（IWDG）。
 - 没有宿主机单元测试环境（开发机无 host gcc/clang），当前以目标板编译和 SDK 单测
@@ -244,6 +224,6 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
 
 ## 版本
 
-协议版本 2.0；`CUSTOM_MESSAGE(0x06)` 是 2.0 的可选扩展命令。版本号在
-`Core/Inc/protocol/protocol_defs.h` 的 `PROTO_VERSION_MAJOR` / `PROTO_VERSION_MINOR`
-中维护，并通过 `READY` 上报。
+协议版本 2.1（帧上限提高到 242 字节，`CUSTOM_MESSAGE` 支持 flag + 240 字节 body）。
+版本号在 `Core/Inc/protocol/protocol_defs.h` 的 `PROTO_VERSION_MAJOR` /
+`PROTO_VERSION_MINOR` 中维护，并通过 `READY` 上报。

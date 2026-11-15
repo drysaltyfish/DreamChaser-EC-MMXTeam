@@ -18,14 +18,14 @@ extern UART_HandleTypeDef huart5;
 #define APP_BT_UART (&huart5)
 
 /* RX DMA buffer and software ring. The ring size must be a power of two. */
-#define APP_LINK_DMA_RX_SIZE 256u
+#define APP_LINK_DMA_RX_SIZE 512u
 #define APP_LINK_RX_RING_SIZE 1024u
 
 #if (APP_LINK_RX_RING_SIZE & (APP_LINK_RX_RING_SIZE - 1u)) != 0u
 #error "APP_LINK_RX_RING_SIZE must be a power of two"
 #endif
 
-#define APP_LINK_TX_TIMEOUT_MS 50u
+#define APP_LINK_TX_TIMEOUT_MS 100u
 
 /* Task priorities (FreeRTOS numbering: larger runs first). */
 #define APP_TASK_PRIORITY_LINK 5u
@@ -36,12 +36,12 @@ extern UART_HandleTypeDef huart5;
 #define APP_TASK_PRIORITY_TELEMETRY 1u
 
 /* Task stacks, in words (4 bytes each). */
-#define APP_TASK_STACK_LINK 320u
-#define APP_TASK_STACK_COMMAND 384u
+#define APP_TASK_STACK_LINK 512u
+#define APP_TASK_STACK_COMMAND 512u
 #define APP_TASK_STACK_GIMBAL 256u
 #define APP_TASK_STACK_CHASSIS 256u
-#define APP_TASK_STACK_TX 256u
-#define APP_TASK_STACK_TELEMETRY 256u
+#define APP_TASK_STACK_TX 512u
+#define APP_TASK_STACK_TELEMETRY 384u
 
 /* Queue depths. */
 #define APP_COMMAND_QUEUE_DEPTH 8u

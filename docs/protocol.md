@@ -1,9 +1,11 @@
-# Fusai v2.0 双链路互斥运动协议
+# Fusai v2.1 双链路互斥运动协议
 
 本文描述 STM32 主控与两类上位机之间的串口协议，以及固件中的互斥运动仲裁、
-云台/底盘模型和对接建议。协议版本为 **2.0**，版本号由 READY 帧上报。
+云台/底盘模型和对接建议。协议版本为 **2.1**，版本号由 READY 帧上报。
 
-2.0 把原来的单条串口拆成两条物理链路，但仍共用同一套帧格式和一个中央运动仲裁器：
+2.0 把原来的单条串口拆成两条物理链路；2.1 把帧上限从 64 字节提高到 242 字节，
+以便一条 `CUSTOM_MESSAGE` 携带完整的迷宫描述。两条链路仍共用同一套帧格式和一个
+中央运动仲裁器：
 
 | 链路 | 物理接口 | 对端 | 拥有的功能 |
 | --- | --- | --- | --- |
@@ -19,7 +21,6 @@
 - 字节序：所有多字节整数均为小端（little-endian）
 - 角度单位：0.01 度（LSB = 0.01°）
 - 树莓派侧 Python 实现见 [sdk/README.md](../sdk/README.md)
-- Windows 蓝牙底盘测试台见 [sdk/tests/README.md](../sdk/tests/README.md)
 
 ## 1. 物理层
 
@@ -39,9 +40,9 @@
 `Core/Inc/app/app_config.h`：
 
 - `APP_PI_UART` / `APP_BT_UART`：唯二的串口绑定点。
-- `APP_LINK_DMA_RX_SIZE`（256）：DMA 接收缓冲。
+- `APP_LINK_DMA_RX_SIZE`（512）：DMA 接收缓冲。
 - `APP_LINK_RX_RING_SIZE`（1024）：软件环形缓冲，必须是 2 的幂。
-- `APP_LINK_TX_TIMEOUT_MS`（50）：阻塞发送超时。
+- `APP_LINK_TX_TIMEOUT_MS`（100）：阻塞发送超时。
 
 换串口时只改 `APP_*_UART` 和对应的 `extern UART_HandleTypeDef`，再在 CubeMX
 （`Fusai.ioc`）里配置引脚、DMA 和中断；应用层不直接引用任何 UART 句柄。
@@ -63,15 +64,15 @@ BT 链路的模块对外是 BLE 4.0 GATT 透传（`AT+VERSION` 返回 `hc05V2.3_
 | ---: | --- | ---: | --- |
 | 0 | SOF1 | 1 | 固定 0xAA |
 | 1 | SOF2 | 1 | 固定 0x55 |
-| 2 | LEN | 1 | CMD + DATA 的字节数，范围 1..64 |
+| 2 | LEN | 1 | CMD + DATA 的字节数，范围 1..242 |
 | 3 | CMD | 1 | 命令码 |
-| 4 | DATA | LEN-1 | 命令载荷，最多 63 字节 |
+| 4 | DATA | LEN-1 | 命令载荷，最多 241 字节 |
 | 3+LEN | CRC_L | 1 | CRC16 低字节 |
 | 4+LEN | CRC_H | 1 | CRC16 高字节 |
 | 5+LEN | EOF | 1 | 固定 0x0D |
 
 未转义帧总长为 LEN + 6。LEN=1 表示只有 CMD、没有 DATA（例如 HEARTBEAT）。
-LEN 最大 64，因此 DATA 最大 63。转义后的最坏线长为 137 字节。
+LEN 最大 242，因此 DATA 最大 241。转义后的最坏线长为 493 字节。
 
 ### 2.2 CRC
 
@@ -99,7 +100,7 @@ SOF（0xAA 0x55）和 EOF（0x0D）不转义。LEN、CMD、DATA、CRC 中的每�
 - 数据区中出现 0xAA 0x55 表示新的 SOF：立即丢弃当前帧，从新帧的 LEN 状态重新开始。
 - 数据区中出现 0xAA 后跟其它字节：视为非法转义，当前帧丢弃，回到等待 SOF。
 - 0x0D 只有出现在帧尾位置才作为 EOF；数据中的 0x0D 不转义，由 LEN 决定边界。
-- 一帧 CRC 错、LEN 非法（0 或大于 64）、EOF 非法，都会丢弃当前帧并计一次格式错误。
+- 一帧 CRC 错、LEN 非法（0 或大于 242）、EOF 非法，都会丢弃当前帧并计一次格式错误。
 
 ### 2.4 示例
 
@@ -154,7 +155,7 @@ AA 00 00 AA 00 00。接收端按上面的规则还原。
 | 0x03 | SET_VELOCITY | 拒绝 | 允许 | 底盘速度 |
 | 0x04 | SET_MODE | 允许 | 允许 | mode 0/3 两链路；mode 1 仅 PI |
 | 0x05 | SET_TARGET_STREAM | 允许 | 拒绝 | 云台路点序列 |
-| 0x06 | CUSTOM_MESSAGE | 允许 | 允许 | 自定义字符串，转发到另一条链路（见 4.9） |
+| 0x06 | CUSTOM_MESSAGE | 允许 | 允许 | flag + body，转发到另一条链路（见 4.9） |
 | 0x10 | HEARTBEAT | 允许 | 允许 | 链路心跳 |
 | 0x11 | 保留 | 拒绝 | 拒绝 | 1.2 的 CALIBRATE，收到回 UNKNOWN_CMD |
 
@@ -296,23 +297,79 @@ DATA 长度固定为 9，只从 BT 链路发送。mask 的 bit4..bit7 保留为 
 
 ### 4.9 CUSTOM_MESSAGE (0x06)
 
+DATA 的第一个字节是应用 flag，后面是 body：
+
 | 偏移 | 类型 | 字段 | 说明 |
 | ---: | --- | --- | --- |
-| 0..n | u8 | text | UTF-8 字符串，0..63 字节，不带 NUL 结尾 |
+| 0 | u8 | flag | 0x01 LOG / 0x02 PUZZLE_DETAIL |
+| 1..241 | u8 | body | 应用载荷，最多 240 字节 |
 
-DATA 长度为 0..63，帧层不再做其它校验。任一条链路收到的 CUSTOM_MESSAGE 会原样
-转发到另一条链路：CMD、DATA 和长度都不变，只重新计算 CRC 和转义。PI ↔ BT 两个
-方向的接收端拿到的是同一帧，可以直接按 UTF-8 解码显示。
+DATA 长度 1..241，对应 LEN 2..242。固件把整帧原样转发到另一条链路：CMD、DATA 和
+长度都不变，只重新计算 CRC 和转义；STM32 不解析 flag 或 body。
+
+| flag | 名称 | 方向 | body |
+| ---: | --- | --- | --- |
+| 0x01 | LOG | BT ↔ PI | UTF-8 文本，0..240 字节 |
+| 0x02 | PUZZLE_DETAIL | BT → PI | 空，作为请求（DATA 长度 1） |
+| 0x02 | PUZZLE_DETAIL | PI → BT | 迷宫描述，0..240 字节 |
+
+#### 4.9.1 LOG
+
+body 是不带 NUL 的 UTF-8 文本，上限 240 字节；两个方向都允许。
+例如 LOG `hi` 的完整帧为：
+
+~~~text
+AA 55 04 06 01 68 69 6B 66 0D
+~~~
+
+#### 4.9.2 PUZZLE_DETAIL
+
+BT 发送空 body 的 0x02 作为请求；PI 收到后调用应用回调，回调返回迷宫描述，PI 再发
+一个 0x02 响应。请求和响应都是一帧，没有分片，也没有请求 ID；建议同一时刻只保留
+一个未完成请求。
+
+请求帧（BT → PI）：
+
+~~~text
+AA 55 02 06 02 52 61 0D
+~~~
+
+响应 body：
+
+| 偏移 | 类型 | 字段 | 说明 |
+| ---: | --- | --- | --- |
+| 0 | u8 | version | 固定为 1 |
+| 1 | u8 | count | 有序路口点数，0..40 |
+| 2..13 | 4 × 3B | box | 迷宫框四个角点，顺时针 |
+| 14..16 | 3B | start | 起点 |
+| 17..19 | 3B | end | 终点 |
+| 20.. | count × 3B | path | 有序路口点列 |
+
+每个点占 3 字节（小端）：
+
+~~~text
+v = x | (y << 10)
+x = v & 0x3FF        # 0..639
+y = (v >> 10) & 0x1FF # 0..379
+~~~
+
+坐标原点在迷宫图左上角，x 向右、y 向下。body 长度为 `20 + 3 × count`；count=40
+时为 140 字节，加 flag 后 DATA 141 字节，完整帧 148 字节，低于 242 的 LEN 上限。
+
+方向约束：
+
+- 0x02 + 空 body 只允许 BT → PI（请求）；PI → BT 的空 0x02 被忽略。
+- 0x02 + 非空 body 只允许 PI → BT（响应）；BT → PI 的非空 0x02 被忽略。
+- LOG 两个方向都允许。
+
+其它约定：
 
 - 该命令没有序号、没有 ACK，也不参与运动仲裁；转发是 best effort。目标链路的发送
   队列（深度 8）满时整帧丢弃，不回 ERROR，也不影响云台/底盘状态。
-- 固件不校验 UTF-8；长度上限由帧层的 `PROTO_DATA_MAX = 63` 决定。
+- 固件不校验 UTF-8；LOG 文本和迷宫载荷都由应用层校验。
 - 固件只把帧从一条链路转发到另一条链路，不会回送原链路，两个方向都不会形成回环。
-- 0x06 是 2.0 的可选扩展命令；不认识它的旧客户端忽略收到的 0x06 帧即可，
-  其它 2.0 命令与状态帧不受影响。
-
-例如字符串 `hi`（`0x68 0x69`）对应的完整帧为
-`AA 55 03 06 68 69 0F 8F 0D`。
+- 协议 2.1 提高了帧上限，2.0 客户端无法解析长度大于 64 的帧；使用 0x06 的双方都应
+  按 2.1 实现。
 
 ## 5. 应答与错误
 
@@ -687,8 +744,8 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 2. TelemetryTask 向两条链路各发送一帧 READY，并立即发送首帧 GIMBAL_STATUS、
    CHASSIS_STATUS 和 MOTOR_STATUS。
 3. 两条 LinkTask 开始接收；各自在收到首个 HEARTBEAT 时补发一次 READY。
-4. 树莓派收到 PI 的 READY(2.0)，检查 HAS_GIMBAL；蓝牙客户端收到 BT 的
-   READY(2.0)，检查 HAS_CHASSIS / HAS_MOTOR_TELEMETRY。
+4. 树莓派收到 PI 的 READY(2.1)，检查 HAS_GIMBAL；蓝牙客户端收到 BT 的
+   READY(2.1)，检查 HAS_CHASSIS / HAS_MOTOR_TELEMETRY。
 5. 树莓派发 SET_MODE(1) 进入云台跟踪；蓝牙客户端发 SET_VELOCITY 驱动底盘。
 6. 之后两条链路各自按 100–200 ms 周期发送 HEARTBEAT。
 
@@ -709,7 +766,7 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
   `0000ffe0-...` 和特征 `0000ffe1-...`；该特征同时支持 write 和 notify，
   写入帧、从 notify 读回帧。不需要 PIN 配对，也没有波特率设置。
 - 可能随时收到 PI 转发的 CUSTOM_MESSAGE(0x06)；也可以主动发送 0x06，固件会把它
-  转发到 PI。按 UTF-8 解码显示即可，不要回 ACK，也不要把它当作速度命令。
+  转发到 PI。LOG 按 UTF-8 解码显示即可，PUZZLE_DETAIL 由 SDK 解析，不要回 ACK。
 - 发送 HEARTBEAT 维持链路；收到 READY 后按 300 ms 速度超时持续发送 SET_VELOCITY，
   或主动发全零停车。
 - 断开连接时无法发全零命令，固件会在 500 ms 心跳超时后按最大减速度停车。
@@ -732,7 +789,8 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 - 维护接收超时；一帧内超过约 10 ms 没有新字节可以丢弃半帧。
 - 对 GIMBAL_STATUS 的 pan/tilt 做低通或直接使用；它们是模型值，不是编码器值。
 - MOTOR_STATUS 每 100 ms 独立发送；按 present_mask 过滤轮位（当前为 0x0F）。
-- CUSTOM_MESSAGE(0x06) 是双向透传，没有序号和 ACK；收到时按 UTF-8 解码即可，未知 CMD 只记录或忽略。
+- CUSTOM_MESSAGE(0x06) 是双向透传，没有序号和 ACK；先看 flag，LOG 按 UTF-8 解码，
+  PUZZLE_DETAIL 按 4.9.2 解析。未知 CMD 只记录或忽略。
 - 不要依赖“到达目标”的异步 ACK；用 GIMBAL_STATUS 的 pan/tilt 与目标比较，
   或等待 1 s 周期状态。
 
@@ -742,12 +800,12 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 
 | 任务 | 优先级 | 栈（words） | 职责 |
 | --- | ---: | ---: | --- |
-| link_pi / link_bt | 5 | 320 | 各自的 UART 接收、解码、心跳直通、急停优先处理 |
-| command | 4 | 384 | 共享命令队列分发、心跳超时检查 |
+| link_pi / link_bt | 5 | 512 | 各自的 UART 接收、解码、心跳直通、急停优先处理 |
+| command | 4 | 512 | 共享命令队列分发、心跳超时检查 |
 | gimbal | 3 | 256 | 20 ms 云台步进 |
 | chassis | 3 | 256 | 20 ms 底盘步进、速度超时、减速 |
-| tx_pi / tx_bt | 2 | 256 | 各自的发送队列、编码、阻塞发送 |
-| telemetry | 1 | 256 | 两条链路的状态与 READY、10 Hz 电机遥测 |
+| tx_pi / tx_bt | 2 | 512 | 各自的发送队列、编码、阻塞发送 |
+| telemetry | 1 | 384 | 两条链路的状态与 READY、10 Hz 电机遥测 |
 | motor | 4 | 512 | 10 ms 四轮编码器采样、滤波与 PID |
 
 ### 12.2 数据流
@@ -783,8 +841,9 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 - 没有宿主机单元测试环境；当前以目标板编译和 SDK 单测验证为主。
 - 命令队列溢出会计入 err_count，但不会逐帧发 ERROR。
 - TxQueue 发送失败只内部计数，未计入 err_count。
-- CUSTOM_MESSAGE 只做原样透传：无 ACK、无重传、不校验 UTF-8，BT 发送队列满时
-  静默丢弃；READY 能力位不声明该功能。SDK 0.5.0 已提供双向收发接口。
+- CUSTOM_MESSAGE 只做原样透传：无 ACK、无重传、不校验 UTF-8；DATA 上限 241 字节
+  （flag + 240 body），目标链路发送队列满时静默丢弃；READY 能力位不声明该功能。
+  SDK 0.6.0 已提供 LOG 和 PUZZLE_DETAIL 的双向收发接口。
 - BLE 连接只能由主机发起；STM32 不能主动重连蓝牙。
 
 ## 14. TODO

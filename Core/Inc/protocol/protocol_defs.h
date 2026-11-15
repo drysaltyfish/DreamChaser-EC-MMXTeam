@@ -5,7 +5,7 @@
 
 /** Wire protocol version implemented by this firmware. */
 #define PROTO_VERSION_MAJOR 2u
-#define PROTO_VERSION_MINOR 0u
+#define PROTO_VERSION_MINOR 1u
 
 /* Frame delimiters. */
 #define PROTO_SOF 0xAAu
@@ -13,10 +13,10 @@
 #define PROTO_EOF 0x0Du
 #define PROTO_ESCAPE_SECOND 0x00u
 
-/* LEN counts CMD plus DATA, so a frame carries at most 63 data bytes.
+/* LEN counts CMD plus DATA, so a frame carries at most 241 data bytes.
  * The decoded body buffer also holds the LEN byte itself. */
-#define PROTO_LEN_MAX 64u
-#define PROTO_DATA_MAX 63u
+#define PROTO_LEN_MAX 242u
+#define PROTO_DATA_MAX 241u
 #define PROTO_BODY_MAX (PROTO_LEN_MAX + 1u)
 
 /* Worst case on the wire: SOF, escaped body (LEN + CMD + DATA), escaped CRC,
@@ -26,8 +26,8 @@
 /* Maximum waypoints accepted by one SET_TARGET_STREAM command. */
 #define PROTO_STREAM_MAX 10u
 
-/** Maximum CUSTOM_MESSAGE payload length, in bytes (UTF-8, no terminator). */
-#define PROTO_CUSTOM_MESSAGE_MAX PROTO_DATA_MAX
+/** Maximum CUSTOM_MESSAGE body length, excluding the leading flag byte. */
+#define PROTO_CUSTOM_MESSAGE_MAX (PROTO_DATA_MAX - 1u)
 
 /**
  * Physical link carrying one protocol endpoint.
