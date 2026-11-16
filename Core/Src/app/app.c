@@ -12,11 +12,11 @@
 #include "app/chassis_port.h"
 #include "app/command_router.h"
 #include "app/gimbal_port.h"
+#include "app/motion_runtime.h"
 #include "app/telemetry.h"
 #include "app/tx_queue.h"
-#include "motion/motion_control.h"
 #include "protocol/protocol_decoder.h"
-#include "uart_connection.h"
+#include "driver/uart_connection.h"
 
 typedef struct {
     proto_link_t link;
@@ -67,7 +67,7 @@ static void HandleHeartbeat(proto_link_t link, const ProtoFrame* frame, uint32_t
         CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
         return;
     }
-    MotionControl_NoteHeartbeat(link, now);
+    MotionRuntime_NoteHeartbeat(link, now);
     if (!s_ready_on_heartbeat[link]) {
         s_ready_on_heartbeat[link] = true;
         Telemetry_SendReady(link);
@@ -88,7 +88,7 @@ static void HandleDecodedFrame(proto_link_t link, const ProtoFrame* frame) {
     bool emergency = (frame->cmd == PROTO_CMD_SET_MODE) && (frame->data_len >= 1u) &&
                      (frame->data[0] == PROTO_MODE_EMERGENCY_STOP);
     if (emergency) {
-        MotionControl_EmergencyStop();
+        MotionRuntime_EmergencyStop();
         DrainCommandQueue();
         Telemetry_SendStatuses(HAL_GetTick());
         return;
@@ -146,7 +146,7 @@ static void LinkTask(void* argument) {
             /* A full queue means a burst outran the command task. The count is
              * visible through the status error counter; do not emit one ERROR
              * per dropped frame and flood the link. */
-            MotionControl_NoteError();
+            MotionRuntime_NoteError();
             s_dropped_commands = 0u;
         }
     }
@@ -168,7 +168,7 @@ static void CommandTask(void* argument) {
         }
 
         uint32_t now = HAL_GetTick();
-        uint32_t faulted_links = MotionControl_PollHeartbeats(now);
+        uint32_t faulted_links = MotionRuntime_PollHeartbeats(now);
         if (faulted_links == 0u) {
             continue;
         }
@@ -188,7 +188,7 @@ static void GimbalTask(void* argument) {
     TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(APP_CONTROL_PERIOD_MS));
-        MotionControl_TickGimbal(HAL_GetTick());
+        MotionRuntime_TickGimbal(HAL_GetTick());
     }
 }
 
@@ -198,7 +198,7 @@ static void ChassisTask(void* argument) {
     TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(APP_CONTROL_PERIOD_MS));
-        MotionControl_TickChassis(HAL_GetTick());
+        MotionRuntime_TickChassis(HAL_GetTick());
     }
 }
 
@@ -226,7 +226,7 @@ static void CreateTasks(void) {
 }
 
 void App_Init(void) {
-    MotionControl_Init(HAL_GetTick());
+    MotionRuntime_Init(HAL_GetTick());
 
     GimbalPort_Init();
     ChassisPort_Init();

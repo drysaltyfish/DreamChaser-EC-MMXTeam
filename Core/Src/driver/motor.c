@@ -1,9 +1,19 @@
-#include "motor.h"
+#include "driver/motor.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 
 #include "cmsis_os.h"
 #include "main.h"
+
+/* Small numeric helpers, private to this module.
+ *
+ * They used to sit in a shared tools.h that redefined abs/fabsf/fmaxf for the
+ * whole project, which meant any TU including motor.h silently inherited a
+ * libm look-alike. Keeping them static here means nothing else can. */
+static float Lpf(float input, float previous, float alpha) { return alpha * input + (1.0f - alpha) * previous; }
+
+static int Sgn(int value) { return (value > 0) - (value < 0); }
 
 // 11 线编码器 × 90 减速比 × 4（TI12 模式对 TI1/TI2 的上下沿都计数）。
 #define MOTOR_CPR (11 * 90 * 4)
@@ -19,7 +29,7 @@ Motor_Handle MotorA_Handle = {
             .in2_gpiopin = MOTORA_IN2_Pin,
 
             .encoder_htim = &htim1,
-            .encoder_reversed = True,
+            .encoder_reversed = true,
             .CPR = MOTOR_CPR},
     .pid =
         {
@@ -43,7 +53,7 @@ Motor_Handle MotorB_Handle = {
             .in2_gpiopin = MOTORB_IN2_Pin,
 
             .encoder_htim = &htim2,
-            .encoder_reversed = True,
+            .encoder_reversed = true,
             .CPR = MOTOR_CPR},
     .pid =
         {
@@ -67,7 +77,7 @@ Motor_Handle MotorC_Handle = {
             .in2_gpiopin = MOTORC_IN2_Pin,
 
             .encoder_htim = &htim3,
-            .encoder_reversed = False,
+            .encoder_reversed = false,
             .CPR = MOTOR_CPR},
     .pid =
         {
@@ -91,7 +101,7 @@ Motor_Handle MotorD_Handle = {
             .in2_gpiopin = MOTORD_IN2_Pin,
 
             .encoder_htim = &htim4,
-            .encoder_reversed = True,
+            .encoder_reversed = true,
             .CPR = MOTOR_CPR},
     .pid =
         {
@@ -115,7 +125,7 @@ void vMotorControlTask(void* pvParameters);
 
 void Motor_Init(void) {
     for (int i = 0; i < NUM_OF_MOTORS; i++) {
-        s_wheel_handles[i]->braking = False;
+        s_wheel_handles[i]->braking = false;
 
         Motor_Def* motor_def = &s_wheel_handles[i]->def;
         HAL_TIM_PWM_Start(motor_def->in1_htim, motor_def->in1_channel);
@@ -173,10 +183,10 @@ void Motor_Update(Motor_Handle* hmotor) {
         hmotor->current_rpm = raw_rpm;
     } else {
         // 正常运行：执行一阶低通
-        hmotor->current_rpm = lpf(raw_rpm, hmotor->current_rpm, 0.3);
+        hmotor->current_rpm = Lpf(raw_rpm, hmotor->current_rpm, 0.3);
     }
 
-    float filtered_target_rpm = lpf(hmotor->target_rpm, hmotor->current_rpm, 0.6);
+    float filtered_target_rpm = Lpf(hmotor->target_rpm, hmotor->current_rpm, 0.6);
 
     float output =
         PID_Calculate(pid, filtered_target_rpm, hmotor->current_rpm) * (MOTOR_MAX_ARR * 1.0f / MOTOR_MAX_RPM);
@@ -184,11 +194,11 @@ void Motor_Update(Motor_Handle* hmotor) {
 }
 void Motor_SetPWM(Motor_Handle* hmotor, int arr) {
     Motor_Def* motor_def = &hmotor->def;
-    hmotor->braking = False;
+    hmotor->braking = false;
     if (abs(arr) > MOTOR_MAX_ARR) {
-        arr = sgn(arr) * MOTOR_MAX_ARR;
+        arr = Sgn(arr) * MOTOR_MAX_ARR;
     } else if (abs(arr) < 100) {
-        arr = sgn(arr) * 100;
+        arr = Sgn(arr) * 100;
     }
     if (arr > 0) {
         HAL_GPIO_WritePin(motor_def->in2_gpiox, motor_def->in2_gpiopin, GPIO_PIN_RESET);
@@ -202,7 +212,7 @@ void Motor_SetPWM(Motor_Handle* hmotor, int arr) {
     }
 }
 void Motor_Brake(Motor_Handle* hmotor) {
-    hmotor->braking = True;
+    hmotor->braking = true;
     Motor_Def* motor_def = &hmotor->def;
     HAL_GPIO_WritePin(motor_def->in2_gpiox, motor_def->in2_gpiopin, GPIO_PIN_SET);
     __HAL_TIM_SET_COMPARE(motor_def->in1_htim, motor_def->in1_channel, MOTOR_MAX_ARR);
@@ -219,6 +229,8 @@ int16_t Motor_ConsumeCounter(Motor_Handle* hmotor) {
 }
 
 void vMotorControlTask(void* pvParameters) {
+    (void)pvParameters;
+
     HAL_TIM_Base_Start_IT(&htim10);
 
     for (;;) {

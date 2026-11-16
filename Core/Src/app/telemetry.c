@@ -6,9 +6,9 @@
 #include "task.h"
 
 #include "app/app_config.h"
+#include "app/motion_runtime.h"
 #include "app/tx_queue.h"
-#include "motion/motion_control.h"
-#include "motor.h"
+#include "driver/motor.h"
 #include "protocol/protocol_messages.h"
 
 static bool s_gimbal_seen;
@@ -36,7 +36,7 @@ void Telemetry_SendReady(proto_link_t link) {
 
 void Telemetry_SendGimbalStatus(uint32_t now) {
     MotionStatus status;
-    MotionControl_GetStatus(&status, now);
+    MotionRuntime_GetStatus(&status, now);
 
     ProtoGimbalStatus message = {
         .gimbal_state = status.gimbal_state,
@@ -54,7 +54,7 @@ void Telemetry_SendGimbalStatus(uint32_t now) {
 
 void Telemetry_SendChassisStatus(uint32_t now) {
     MotionStatus status;
-    MotionControl_GetStatus(&status, now);
+    MotionRuntime_GetStatus(&status, now);
 
     ProtoChassisStatus message = {
         .motion_state = status.motion_state,
@@ -135,7 +135,7 @@ void Telemetry_Task(void* argument) {
         ProtoGimbalStatus gimbal;
         ProtoChassisStatus chassis;
         MotionStatus status;
-        MotionControl_GetStatus(&status, now);
+        MotionRuntime_GetStatus(&status, now);
 
         gimbal = (ProtoGimbalStatus){
             .gimbal_state = status.gimbal_state,

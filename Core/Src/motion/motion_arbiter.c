@@ -47,14 +47,15 @@ arbiter_admit_t Arbiter_AdmitGimbalMotion(MotionArbiter* arbiter, uint8_t seq, u
         return ARBITER_ADMIT_BUSY;
     }
 
-    arbiter_admit_t result = ClassifySequence(arbiter->gimbal_seq_valid, arbiter->gimbal_seq, seq);
+    ArbiterChannel* channel = &arbiter->channel[ARBITER_ACTUATOR_GIMBAL];
+    arbiter_admit_t result = ClassifySequence(channel->seq_valid, channel->seq, seq);
     if (result != ARBITER_ADMIT_OK) {
         return result;
     }
 
-    arbiter->gimbal_seq_valid = true;
-    arbiter->gimbal_seq = seq;
-    arbiter->gimbal_ack_flags = 0u;
+    channel->seq_valid = true;
+    channel->seq = seq;
+    channel->ack_flags = 0u;
     arbiter->owner = PROTO_OWNER_GIMBAL;
     arbiter->gimbal_state = PROTO_GIMBAL_TRACKING;
     return ARBITER_ADMIT_OK;
@@ -65,16 +66,18 @@ arbiter_admit_t Arbiter_AdmitVelocity(MotionArbiter* arbiter, uint8_t seq, bool 
         return ARBITER_ADMIT_DENIED;
     }
 
+    ArbiterChannel* channel = &arbiter->channel[ARBITER_ACTUATOR_CHASSIS];
+
     if (zero) {
         /* The all-zero command is always accepted outside emergency stop. A
          * repeated sequence still only repeats its acknowledgement. */
-        if (arbiter->motion_seq_valid && seq == arbiter->motion_seq) {
+        if (channel->seq_valid && seq == channel->seq) {
             return ARBITER_ADMIT_DUPLICATE;
         }
 
-        arbiter->motion_seq_valid = true;
-        arbiter->motion_seq = seq;
-        arbiter->motion_ack_flags = PROTO_ACK_MOTION_ACCEPTED;
+        channel->seq_valid = true;
+        channel->seq = seq;
+        channel->ack_flags = PROTO_ACK_MOTION_ACCEPTED;
         arbiter->motion_state = PROTO_MOTION_STOPPED;
         arbiter->velocity_seen = false;
         return ARBITER_ADMIT_OK;
@@ -85,14 +88,14 @@ arbiter_admit_t Arbiter_AdmitVelocity(MotionArbiter* arbiter, uint8_t seq, bool 
         return ARBITER_ADMIT_BUSY;
     }
 
-    arbiter_admit_t result = ClassifySequence(arbiter->motion_seq_valid, arbiter->motion_seq, seq);
+    arbiter_admit_t result = ClassifySequence(channel->seq_valid, channel->seq, seq);
     if (result != ARBITER_ADMIT_OK) {
         return result;
     }
 
-    arbiter->motion_seq_valid = true;
-    arbiter->motion_seq = seq;
-    arbiter->motion_ack_flags = 0u;
+    channel->seq_valid = true;
+    channel->seq = seq;
+    channel->ack_flags = 0u;
     arbiter->owner = PROTO_OWNER_CHASSIS;
     arbiter->motion_state = PROTO_MOTION_MOVING;
     arbiter->velocity_seen = true;
@@ -100,12 +103,8 @@ arbiter_admit_t Arbiter_AdmitVelocity(MotionArbiter* arbiter, uint8_t seq, bool 
     return ARBITER_ADMIT_OK;
 }
 
-void Arbiter_SetGimbalAckFlags(MotionArbiter* arbiter, uint8_t flags) {
-    arbiter->gimbal_ack_flags = flags;
-}
-
-void Arbiter_SetMotionAckFlags(MotionArbiter* arbiter, uint8_t flags) {
-    arbiter->motion_ack_flags = flags;
+void Arbiter_SetAckFlags(MotionArbiter* arbiter, arbiter_actuator_t actuator, uint8_t flags) {
+    arbiter->channel[actuator].ack_flags = flags;
 }
 
 static arbiter_mode_t Arbiter_Release(MotionArbiter* arbiter, proto_link_t link) {
@@ -115,8 +114,8 @@ static arbiter_mode_t Arbiter_Release(MotionArbiter* arbiter, proto_link_t link)
     if (was_emergency) {
         /* The emergency stop owns every actuator. Releasing it resets both
          * sequence bases; the chassis may still be decelerating. */
-        arbiter->gimbal_seq_valid = false;
-        arbiter->motion_seq_valid = false;
+        arbiter->channel[ARBITER_ACTUATOR_GIMBAL].seq_valid = false;
+        arbiter->channel[ARBITER_ACTUATOR_CHASSIS].seq_valid = false;
         arbiter->gimbal_state = PROTO_GIMBAL_IDLE;
         arbiter->gimbal_at_target = true;
         arbiter->velocity_seen = false;
@@ -128,7 +127,7 @@ static arbiter_mode_t Arbiter_Release(MotionArbiter* arbiter, proto_link_t link)
     if (link == PROTO_LINK_PI) {
         /* The Pi releases only the gimbal. A chassis owner and its velocity
          * watchdog are untouched. */
-        arbiter->gimbal_seq_valid = false;
+        arbiter->channel[ARBITER_ACTUATOR_GIMBAL].seq_valid = false;
         arbiter->gimbal_state = PROTO_GIMBAL_IDLE;
         arbiter->gimbal_at_target = true;
         if (arbiter->owner == PROTO_OWNER_GIMBAL) {
@@ -139,7 +138,7 @@ static arbiter_mode_t Arbiter_Release(MotionArbiter* arbiter, proto_link_t link)
 
     /* The Bluetooth client releases only the chassis. It must not disturb a
      * gimbal that the Pi is currently tracking. */
-    arbiter->motion_seq_valid = false;
+    arbiter->channel[ARBITER_ACTUATOR_CHASSIS].seq_valid = false;
     arbiter->velocity_seen = false;
     if (arbiter->owner == PROTO_OWNER_CHASSIS) {
         if (arbiter->chassis_stopped) {
@@ -172,7 +171,7 @@ arbiter_mode_t Arbiter_SetMode(MotionArbiter* arbiter, proto_link_t link, uint8_
 
         arbiter->owner = PROTO_OWNER_GIMBAL;
         arbiter->gimbal_state = PROTO_GIMBAL_TRACKING;
-        arbiter->gimbal_seq_valid = false;
+        arbiter->channel[ARBITER_ACTUATOR_GIMBAL].seq_valid = false;
         return ARBITER_MODE_OK;
     }
 

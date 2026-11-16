@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Pure model: no FreeRTOS, no HAL, no app/ headers. The composition root that
+ * locks, ticks the model and drives the hardware port is app/motion_runtime.c. */
 typedef struct {
     float accel_per_s;
     float decel_per_s;
