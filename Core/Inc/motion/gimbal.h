@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Pure model: no FreeRTOS, no HAL, no app/ headers. The composition root that
+ * locks, ticks the model and drives the hardware port is app/motion_runtime.c. */
 #define GIMBAL_PATH_MAX 10u
 
 typedef struct {
@@ -43,6 +45,15 @@ typedef struct {
 void Gimbal_Init(GimbalState* gimbal, const GimbalConfig* config);
 
 void Gimbal_Enable(GimbalState* gimbal);
+
+/**
+ * Stops tracking and holds the present position.
+ *
+ * Disabling stops the model, it does not release the output: the servo keeps
+ * its last pulse, so the axis stays exactly where it is. Emergency stop, a lost
+ * Pi heartbeat and SET_MODE(0) all land here; none of them may drop the axis,
+ * because the firmware never releases a servo (only a power cut does that).
+ */
 void Gimbal_Disable(GimbalState* gimbal);
 
 /** Returns true when the requested angle had to be clamped. */

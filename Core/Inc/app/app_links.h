@@ -2,7 +2,7 @@
 #define APP_LINKS_H
 
 #include "protocol/protocol_defs.h"
-#include "uart_connection.h"
+#include "driver/uart_connection.h"
 
 /** One physical protocol endpoint and its byte-stream driver. */
 typedef struct {

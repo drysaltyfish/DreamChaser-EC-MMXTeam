@@ -2,9 +2,9 @@
 
 #include <stddef.h>
 
+#include "app/motion_runtime.h"
 #include "app/telemetry.h"
 #include "app/tx_queue.h"
-#include "motion/motion_control.h"
 #include "protocol/protocol_messages.h"
 
 static void SendFrame(proto_link_t link, const ProtoFrame* frame) {
@@ -12,7 +12,7 @@ static void SendFrame(proto_link_t link, const ProtoFrame* frame) {
 }
 
 void CommandRouter_SendError(proto_link_t link, uint8_t code, uint8_t detail) {
-    MotionControl_NoteError();
+    MotionRuntime_NoteError();
 
     ProtoFrame frame;
     Protocol_MakeError(&frame, code, detail);
@@ -35,12 +35,6 @@ static void SendNackSeqLost(proto_link_t link, uint8_t command, uint8_t expected
     ProtoFrame frame;
     Protocol_MakeNackSeqLost(&frame, command, expected_seq);
     SendFrame(link, &frame);
-}
-
-static uint8_t CurrentOwner(uint32_t now) {
-    MotionStatus status;
-    MotionControl_GetStatus(&status, now);
-    return status.owner;
 }
 
 static void ReplyGimbalMotion(proto_link_t link, uint8_t command, uint8_t seq, const MotionOutcome* outcome) {
@@ -91,26 +85,6 @@ static void ReplyVelocity(proto_link_t link, uint8_t seq, const MotionOutcome* o
     }
 }
 
-/**
- * A gimbal command is gated only by the mutual-exclusion contract: no
- * emergency stop, no chassis owner, and a chassis that has fully stopped.
- */
-static bool GimbalMotionAllowed(proto_link_t link, uint8_t command, uint8_t seq, uint32_t now) {
-    MotionStatus status;
-    MotionControl_GetStatus(&status, now);
-
-    if ((status.flags & PROTO_STATUS_EMERGENCY) != 0u) {
-        CommandRouter_SendError(link, PROTO_ERROR_STATE, command);
-        return false;
-    }
-    if (status.owner == PROTO_OWNER_CHASSIS ||
-        (status.flags & PROTO_STATUS_CHASSIS_STOPPED) == 0u) {
-        SendNackBusy(link, command, seq, status.owner);
-        return false;
-    }
-    return true;
-}
-
 static void HandleSetTarget(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
     ProtoSetTarget message;
 
@@ -118,11 +92,7 @@ static void HandleSetTarget(proto_link_t link, const ProtoFrame* frame, uint32_t
         CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
         return;
     }
-    if (!GimbalMotionAllowed(link, frame->cmd, message.seq, now)) {
-        return;
-    }
-
-    MotionOutcome outcome = MotionControl_SetTarget(message.seq, message.pan, message.tilt, now);
+    MotionOutcome outcome = MotionRuntime_SetTarget(message.seq, message.pan, message.tilt, now);
     ReplyGimbalMotion(link, frame->cmd, message.seq, &outcome);
 }
 
@@ -133,11 +103,7 @@ static void HandleSetDelta(proto_link_t link, const ProtoFrame* frame, uint32_t 
         CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
         return;
     }
-    if (!GimbalMotionAllowed(link, frame->cmd, message.seq, now)) {
-        return;
-    }
-
-    MotionOutcome outcome = MotionControl_SetDelta(message.seq, message.delta_pan, message.delta_tilt, now);
+    MotionOutcome outcome = MotionRuntime_SetDelta(message.seq, message.delta_pan, message.delta_tilt, now);
     ReplyGimbalMotion(link, frame->cmd, message.seq, &outcome);
 }
 
@@ -148,17 +114,13 @@ static void HandleSetTargetStream(proto_link_t link, const ProtoFrame* frame, ui
         CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
         return;
     }
-    if (!GimbalMotionAllowed(link, frame->cmd, message.seq, now)) {
-        return;
-    }
-
     GimbalPoint points[PROTO_STREAM_MAX];
     for (uint8_t i = 0u; i < message.count; i++) {
         points[i].pan = message.pan[i];
         points[i].tilt = message.tilt[i];
     }
 
-    MotionOutcome outcome = MotionControl_SetPath(message.seq, points, message.count, now);
+    MotionOutcome outcome = MotionRuntime_SetPath(message.seq, points, message.count, now);
     ReplyGimbalMotion(link, frame->cmd, message.seq, &outcome);
 }
 
@@ -171,7 +133,7 @@ static void HandleSetVelocity(proto_link_t link, const ProtoFrame* frame, uint32
     }
 
     MotionOutcome outcome =
-        MotionControl_SetVelocity(message.seq, message.velocity_x, message.velocity_y, message.omega, now);
+        MotionRuntime_SetVelocity(message.seq, message.velocity_x, message.velocity_y, message.omega, now);
     ReplyVelocity(link, message.seq, &outcome);
 }
 
@@ -200,19 +162,19 @@ static void HandleSetMode(proto_link_t link, const ProtoFrame* frame, uint32_t n
     }
 
     if (mode == PROTO_MODE_EMERGENCY_STOP) {
-        MotionControl_EmergencyStop();
+        MotionRuntime_EmergencyStop();
         Telemetry_SendStatuses(now);
         return;
     }
 
-    arbiter_mode_t result = MotionControl_SetMode(link, mode, now);
-    switch (result) {
+    MotionModeOutcome outcome = MotionRuntime_SetMode(link, mode, now);
+    switch (outcome.result) {
     case ARBITER_MODE_OK:
         SendAck(link, frame->cmd, 0u, PROTO_ACK_ACCEPTED);
         break;
 
     case ARBITER_MODE_BUSY:
-        SendNackBusy(link, frame->cmd, 0u, CurrentOwner(now));
+        SendNackBusy(link, frame->cmd, 0u, outcome.owner);
         break;
 
     case ARBITER_MODE_DENIED:
@@ -274,7 +236,7 @@ void CommandRouter_HandleFrame(proto_link_t link, const ProtoFrame* frame, uint3
             CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
             break;
         }
-        MotionControl_NoteHeartbeat(link, now);
+        MotionRuntime_NoteHeartbeat(link, now);
         break;
 
     case PROTO_CMD_SET_TARGET:

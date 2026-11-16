@@ -6,6 +6,30 @@
 
 #include "protocol/protocol_defs.h"
 
+/* Pure model: no FreeRTOS, no HAL, no app/ headers. The composition root that
+ * locks, ticks the model and drives the hardware port is app/motion_runtime.c.
+ */
+
+/**
+ * One command stream's sequence state.
+ *
+ * Every actuator keeps its own baseline, cached acknowledgement and duplicate
+ * check. They were two identical field triples; one array indexed by actuator
+ * makes a third stream a new enumerator instead of six more fields.
+ */
+typedef struct {
+    bool seq_valid;
+    uint8_t seq;
+    uint8_t ack_flags;
+} ArbiterChannel;
+
+/** Index into MotionArbiter.channel. Append new actuators before COUNT. */
+typedef enum {
+    ARBITER_ACTUATOR_GIMBAL = 0,
+    ARBITER_ACTUATOR_CHASSIS = 1,
+    ARBITER_ACTUATOR_COUNT = 2
+} arbiter_actuator_t;
+
 /**
  * Arbitration result for a motion command.
  *
@@ -45,13 +69,8 @@ typedef struct {
     proto_gimbal_state_t gimbal_state;
     proto_motion_state_t motion_state;
 
-    bool gimbal_seq_valid;
-    uint8_t gimbal_seq;
-    uint8_t gimbal_ack_flags;
-
-    bool motion_seq_valid;
-    uint8_t motion_seq;
-    uint8_t motion_ack_flags;
+    /** One sequence stream per actuator, indexed by arbiter_actuator_t. */
+    ArbiterChannel channel[ARBITER_ACTUATOR_COUNT];
 
     ArbiterHeartbeat heartbeat[PROTO_LINK_COUNT];
 
@@ -68,14 +87,14 @@ typedef struct {
 
 void Arbiter_Init(MotionArbiter* arbiter, const ArbiterConfig* config, uint32_t now);
 
+/** Position-admission policy: owns the gimbal channel, refuses while the chassis moves. */
 arbiter_admit_t Arbiter_AdmitGimbalMotion(MotionArbiter* arbiter, uint8_t seq, uint32_t now);
 
-/** Accepts or rejects a velocity command. zero means all three axes are zero. */
+/** Velocity-admission policy: owns the chassis channel. zero means all three axes are zero. */
 arbiter_admit_t Arbiter_AdmitVelocity(MotionArbiter* arbiter, uint8_t seq, bool zero, uint32_t now);
 
 /** Stores the flags of the acknowledgement for the accepted sequence. */
-void Arbiter_SetGimbalAckFlags(MotionArbiter* arbiter, uint8_t flags);
-void Arbiter_SetMotionAckFlags(MotionArbiter* arbiter, uint8_t flags);
+void Arbiter_SetAckFlags(MotionArbiter* arbiter, arbiter_actuator_t actuator, uint8_t flags);
 
 arbiter_mode_t Arbiter_SetMode(MotionArbiter* arbiter, proto_link_t link, uint8_t mode, uint32_t now);
 void Arbiter_EmergencyStop(MotionArbiter* arbiter);

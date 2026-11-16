@@ -1,4 +1,6 @@
-#include "vehicle.h"
+#include "control/vehicle.h"
+
+#include <math.h>
 
 Vehicle vehicle = {
     /* Wheel positions follow the wiring: A = right-rear, B = right-front,

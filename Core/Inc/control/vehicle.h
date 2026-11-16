@@ -1,6 +1,6 @@
 #ifndef VEHICLE_H
 #define VEHICLE_H
-#include "motor.h"
+#include "driver/motor.h"
 
 #define WHEEL_RADIUS 0.045f  // m
 #define LX 0.13571f          // 轮心到中心横向距离 (m)

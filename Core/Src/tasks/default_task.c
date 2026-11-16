@@ -1,4 +1,4 @@
-#include "default_task.h"
+#include "tasks/default_task.h"
 
 #include "FreeRTOS.h"
 #include "task.h"

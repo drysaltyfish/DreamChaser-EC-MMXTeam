@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/driver/servo.c
     Core/Src/driver/uart_connection.c
     Core/Src/tasks/default_task.c
+    Core/Src/board/board.c
     Core/Src/control/pid.c
     Core/Src/control/vehicle.c
 
@@ -62,13 +63,13 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/motion/gimbal.c
     Core/Src/motion/chassis.c
     Core/Src/motion/motion_arbiter.c
-    Core/Src/motion/motion_control.c
 
     Core/Src/app/gimbal_port.c
     Core/Src/app/chassis_port.c
     Core/Src/app/tx_queue.c
     Core/Src/app/command_router.c
     Core/Src/app/telemetry.c
+    Core/Src/app/motion_runtime.c
     Core/Src/app/app.c
 )
 

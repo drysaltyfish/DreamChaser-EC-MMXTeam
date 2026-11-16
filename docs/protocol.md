@@ -244,7 +244,7 @@ DATA 长度必须为 7。三轴输入会被归一化到 -1.0..1.0，并受底盘
 
 | mode | 含义 | PI | BT |
 | ---: | --- | :---: | :---: |
-| 0 | 释放：按链路释放云台或底盘；急停锁存时全局解除 | 允许 | 允许 |
+| 0 | 停止跟随：按链路停住云台或底盘并交还运动权；急停锁存时全局解除 | 允许 | 允许 |
 | 1 | 云台跟踪模式，owner=GIMBAL | 允许 | 回 ERROR(WRONG_LINK) |
 | 2 | 保留（1.2 的标定模式） | ERROR(0x02) | ERROR(0x02) |
 | 3 | 急停，立即生效，不进入命令队列 | 允许 | 允许 |
@@ -561,7 +561,8 @@ SET_MODE(0) 按链路释放：
 PI 链路：
 
 - 清空云台序号基线。
-- 云台目标置为当前位置，gimbal_state=IDLE，伺服释放。
+- 云台目标置为当前位置，gimbal_state=IDLE；舵机**不释放**，保持最后脉宽把轴
+  顶在原地（固件从不释放舵机，见 6.4 急停一节）。
 - 如果 owner==GIMBAL：owner=NONE。
 - 不影响底盘 owner、速度看门狗或底盘输出。
 
@@ -594,8 +595,11 @@ SET_MODE(3) 急停：
 
 - 两条链路都允许。在协议解析层立即执行，不进入命令队列。
 - 只要 SET_MODE 帧的第一个 DATA 字节为 3，即使长度不是 1，也会触发急停。
-- 云台失能、目标=当前位置、底盘按最大减速度停车，owner=ESTOP_FAULT，
-  gimbal_state=ESTOP，motion_state=ESTOP。
+- 急停是“暂停”而不是“复位”：底盘按最大减速度停车；云台取消路点、
+  目标=当前位置并**保持使能**，舵机维持最后脉宽把机构固定在原地。
+- 固件**从不释放**任何舵机。释放会让舵机失去保持力矩，云台/机械臂会因重力掉
+  下来；唯一真正松开舵机的方式是断电。SET_MODE(0) 也只是停止跟随，不是释放。
+- owner=ESTOP_FAULT，gimbal_state=ESTOP，motion_state=ESTOP。
 - 不回 ACK；立即向两条链路各发一帧状态。
 - 只接受 SET_MODE(0) 退出。
 - 仓库没有激光驱动，急停不会操作激光。
@@ -653,8 +657,8 @@ ESTOP_FAULT --任一链路 SET_MODE(0)--> NONE / TIMEOUT_DECEL
 
 PI 心跳超时：
 
-- 释放 GIMBAL owner（如果当前是云台占用），gimbal_state=IDLE，云台失能，
-  GimbalPort 被禁用。
+- 交还 GIMBAL owner（如果当前是云台占用），gimbal_state=IDLE，云台停住并保持
+  当前位置；舵机不释放。
 - 不改变底盘 owner、速度看门狗和底盘输出。
 - 立即向 PI 回 `ERROR(0x04)`，并向两条链路更新状态。
 - 状态 flags 置 PI_LINK_LOST；不会置 EMERGENCY。
@@ -682,8 +686,9 @@ BT 心跳超时：
 | 单帧增量限幅 | ±80 LSB | ±0.8° |
 | 最大路点数 | 10 | SET_TARGET_STREAM |
 
-- actual_pan/actual_tilt 是模型积分值，不是编码器反馈；GimbalPort 把这两个值
-  线性映射到 TIM9 CH1/CH2 的 500..2500 µs 舵机脉冲（50 Hz）。
+- actual_pan/actual_tilt 是模型积分值，不是编码器反馈；舵机通道表按每行自己的行程
+  把它们线性映射到 TIM9 CH1/CH2 的 500..2500 µs 脉冲（50 Hz）。GimbalPort 只负责
+  “云台两轴 → 两个舵机 id”的映射。
 - 每个 20 ms 控制周期最多移动 180 LSB（9000 × 0.02）。
 - 路点序列按顺序执行；到达当前路点后，下一个控制周期切换到下一个路点。
   切换的那个周期不移动，因此每个路点会多一个 20 ms 的停顿。
@@ -812,12 +817,16 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 
 - 两个 LinkTask 各自持有独立的 `ProtoDecoder`，互不共享解析状态。
 - HEARTBEAT 绕过共享命令队列，直接更新对应链路的心跳；首个心跳补发 READY。
-- 任一链路收到 SET_MODE(3) 时，LinkTask 立即调用 `MotionControl_EmergencyStop`，
+- 任一链路收到 SET_MODE(3) 时，LinkTask 立即调用 `MotionRuntime_EmergencyStop`，
   清空命令队列，并向两条链路发送状态，不等待 CommandTask。
 - 其他帧封装为 `{link, frame}` 进入共享命令队列，由 CommandTask 统一路由。
 - 回复由 `CommandRouter` 发回来源链路的独立 TxQueue；两条链路不会互相阻塞。
-- `MotionControl` 用 FreeRTOS 互斥锁保护仲裁器、云台和底盘状态；上层任务不会
-  直接并发修改运动状态。
+- `MotionRuntime`（`app/motion_runtime.c`）用 FreeRTOS 互斥锁保护仲裁器、云台和
+  底盘状态；上层任务不会直接并发修改运动状态。`motion/` 下的模型是纯 C，不含
+  FreeRTOS/HAL，也不 include `app/` 头文件。
+- 命令准入只判定一次：`CommandRouter` 不再预检急停/占用，而是由
+  `MotionRuntime_Set*/` 返回的 `MotionOutcome`（结论 + 原因 + owner + 序号）直接
+  决定应答，避免同一策略在两处漂移。
 - 两条 UART 的 `UartConnection` 通过 HAL 回调中的 huart 指针找到对应实例，
   circular DMA 下的接收位置由 `__HAL_DMA_GET_COUNTER` 自行计算，不依赖 HAL 的
   IDLE 长度。
@@ -831,7 +840,7 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 ## 13. 已知差距
 
 - 云台舵机的脉冲端点按标准 500..2500 µs 假设，实际机械行程、方向和限位需要在
-  gimbal_port.c 中校准；actual 仍是模型积分值。
+  `Core/Src/driver/servo.c` 的通道表里按行校准；actual 仍是模型积分值。
 - 底盘的轮径、轮距、轮位映射、编码器方向和左右轮符号是实车标定常量，换车或
   改接线后必须重新核对；底盘只有四轮编码器测速，没有里程计、IMU 或电流反馈。
 - 电机没有电流采样和堵转/过热保护；速度上限为 100 RPM（约 0.47 m/s）。
@@ -851,7 +860,7 @@ SET_VELOCITY 的三轴输入范围是 -1000..1000，固件归一化到 -1.0..1.0
 
 - 接入云台编码器或回零开关，建立可信的绝对角度来源。
 - 设计并实现逻辑零点、软限位和标定流程；标定数据再考虑持久化。
-- 校准云台舵机端点、方向、限位和失能行为。
+- 校准云台舵机端点、方向、限位和保持行为。
 - 验证四轮底盘的实车方向、轮径/轮距与 PID 参数。
 - 在手机端 App 中收发并显示 CUSTOM_MESSAGE。
 - 增加激光驱动，并把急停扩展到激光关闭。
