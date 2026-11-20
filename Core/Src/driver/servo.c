@@ -95,7 +95,7 @@ static uint16_t AngleToPulse(const ServoChannel* servo, int16_t angle) {
 void Servo_Init(void) {
     for (uint32_t i = 0u; i < (uint32_t)SERVO_COUNT; i++) {
         const ServoChannel* servo = &s_servos[i];
-        __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 0u);
+        __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 500u);
         if (HAL_TIM_PWM_Start(servo->htim, servo->channel) != HAL_OK) {
             Error_Handler();
         }
