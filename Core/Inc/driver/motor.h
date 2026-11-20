@@ -1,52 +1,51 @@
-#ifndef __MOTOR_H
-#define __MOTOR_H
-#include <stdbool.h>
+#ifndef MOTOR_H
+#define MOTOR_H
 
-#include "control/pid.h"
-#include "stm32f4xx_hal.h"
+#include <stdint.h>
 
-typedef struct {
-    TIM_HandleTypeDef* in1_htim;
-    uint32_t in1_channel;
-    GPIO_TypeDef* in2_gpiox;
-    uint16_t in2_gpiopin;
+/*
+ * One id per wheel motor.
+ *
+ * The ids index the channel table in driver/motor.c: PWM timer and channel,
+ * direction pin, encoder timer, encoder direction, counts per revolution and
+ * the PID gains all come from that row. Adding a wheel is one row plus one id,
+ * so the order is part of the interface - append a new motor at the end.
+ *
+ * The ids are also the order of the wheel telemetry on the wire (A/B/C/D).
+ */
+typedef enum {
+    MOTOR_A = 0,
+    MOTOR_B = 1,
+    MOTOR_C = 2,
+    MOTOR_D = 3,
+    MOTOR_COUNT = 4
+} motor_id_t;
 
-    TIM_HandleTypeDef* encoder_htim;
-    bool encoder_reversed;
-
-    uint16_t CPR;  // Counts Per Revolution
-} Motor_Def;
-typedef struct {
-    Motor_Def def;
-    PID_Handle pid;
-    bool braking;
-    float target_rpm;
-    float current_rpm;
-
-    int16_t enc_counter;
-} Motor_Handle;
-
+/* TIM8 runs at 167.936 MHz with ARR 8400, so 8400 counts is one full PWM
+ * period, and 100 RPM is what a wheel is allowed to turn. */
 #define MOTOR_MAX_ARR 8400
 #define MOTOR_MAX_RPM 100
-#define NUM_OF_MOTORS 4
-
-/** Wheels reported over the wire, in A/B/C/D order. */
-#define MOTOR_WHEEL_COUNT 4
 
 typedef struct {
     /** Bit n is set when wheel n has a valid feedback source. */
     uint8_t present_mask;
-    float rpm[MOTOR_WHEEL_COUNT];
+    /** Wheel speed in RPM, in id order. */
+    float rpm[MOTOR_COUNT];
 } MotorTelemetry;
 
+/** Starts every configured channel and its encoder, then the 10 ms task. */
 void Motor_Init(void);
-void Motor_SetPWM(Motor_Handle* hmotor, int arr);
-int16_t Motor_ConsumeCounter(Motor_Handle* hmotor);
-void Motor_10ms_Tick();
+
+/** Writes a wheel speed target in RPM, clamped to the motor limit. */
+void Motor_SetTargetRpm(motor_id_t id, float rpm);
+
+/** Writes a raw compare value for calibration, clamped to +-MOTOR_MAX_ARR. */
+void Motor_SetPWM(motor_id_t id, int arr);
+
+/** 10 ms tick from the TIM10 interrupt: latches every encoder count. */
+void Motor_10ms_Tick(void);
+
+/** Copies the measured wheel speeds, in id order. */
 void Motor_GetTelemetry(MotorTelemetry* telemetry);
 
-extern Motor_Handle MotorA_Handle;
-extern Motor_Handle MotorB_Handle;
-extern Motor_Handle MotorC_Handle;
-extern Motor_Handle MotorD_Handle;
-#endif
+#endif /* MOTOR_H */

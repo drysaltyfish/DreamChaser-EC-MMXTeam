@@ -10,7 +10,15 @@
 
 **底盘（chassis）**
 四轮全向移动平台，输入是归一化的 `vx / vy / omega`（-1..1），输出经全向轮运动学
-解算成四轮 RPM。代码位置：`motion/chassis.c`。
+解算成四轮 RPM。模型在 `motion/chassis.c`，轮径/轮距与"轮位 → 电机 id"的轮位表在
+`control/vehicle.c`，电机的接线事实在 `driver/motor.c` 的通道表。
+
+**电机通道表（motor channel table）**
+`driver/motor.c` 中一行一个轮电机的配置表：PWM 定时器/通道、IN2 方向脚、编码器
+定时器与计数方向、每转计数、PID 增益。**加一个轮电机就是加一行加一个 id**。
+
+**电机 id（motor id）**
+`motor_id_t` 的取值，是电机通道表的下标，也是轮速遥测在协议里的顺序（A/B/C/D）。
 
 **执行器（actuator）**
 占用同一份运动权的一个可动对象。当前有云台和底盘两个；机械臂接入后成为第三个。

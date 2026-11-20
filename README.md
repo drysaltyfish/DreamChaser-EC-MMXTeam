@@ -38,8 +38,9 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
   （10 Hz/变化）和 `MOTOR_STATUS`（10 Hz，四轮 `present_mask = 0x0F`）。
 - **可配置**：串口绑定、DMA/环形缓冲、任务优先级/栈、队列深度、控制周期、超时、
   云台限位、舵机机构窗口和底盘加速度集中在 `Core/Inc/app/app_config.h`；舵机通道表
-  （定时器、通道、标定端点、方向）在 `Core/Src/driver/servo.c`，轮距/轮径、编码器方向、
-  PID 增益和电机上限在 `vehicle.h` / `motor.c`。
+  （定时器、通道、标定端点、方向）在 `Core/Src/driver/servo.c`，电机通道表（PWM 通道、
+  IN2 引脚、编码器、计数方向、PID 增益）在 `Core/Src/driver/motor.c`，轮径/轮距与轮位
+  映射在 `vehicle.h` / `vehicle.c`。
 
 ## 构建
 
@@ -156,8 +157,9 @@ DMA 尺寸、任务优先级/栈、队列深度、控制周期、超时、云台
 `ChassisPort` 把运动层输出的归一化 `vx/vy/omega` 接到四轮底盘：
 `MotionRuntime_TickChassis` 每 20 ms 给出斜坡后的三轴输出，
 `ChassisPort_Apply` 调用 `Vehicle_SetVelocity` 做全向轮运动学解算和四轮统一
-限幅，写入 A/B/C/D 的 RPM 目标；`Motor_Init` 创建的 `MotorCtrlTask` 每 10 ms
-采样编码器、滤波并跑 PID，最后写 TIM8 PWM。
+限幅，再按轮位表把四个 RPM 目标交给 `Motor_SetTargetRpm(id, rpm)`；
+`Motor_Init` 创建的 `MotorCtrlTask` 每 10 ms 采样编码器、滤波并跑 PID，最后写
+TIM8 PWM。
 
 ### 硬件映射
 
@@ -175,12 +177,15 @@ DMA 尺寸、任务优先级/栈、队列深度、控制周期、超时、云台
 - TIM10 每 10 ms 触发中断，`Motor_10ms_Tick()` 在中断中读走四路计数并用任务
   通知唤醒 `MotorCtrlTask`（优先级 4、栈 512 words）；任务中完成 RPM 换算、
   一阶低通、PID（Kp 0.75 / Ki 8.5 / Kd 0）并写回 PWM，输出限幅 ±100 RPM。
-- 运动学常量在 `Core/Inc/vehicle.h`：轮半径 45 mm，`LX = 135.71 mm`、
-  `LY = 155.0 mm`；归一化三轴映射到约 ±0.47 m/s 平移和 ±1.62 rad/s 旋转，
+- 运动学常量在 `Core/Inc/control/vehicle.h`：轮半径 45 mm，`LX = 135.71 mm`、
+  `LY = 159.0 mm`；归一化三轴映射到约 ±0.47 m/s 平移和 ±1.62 rad/s 旋转，
   某轮超限时四轮等比例缩放。
-- 电机/编码器参数（`MotorX_Handle` 的 PWM 通道、IN2 引脚、编码器定时器、
-  计数取反标志、PID 增益）集中在 `Core/Src/driver/motor.c`，轮位映射与左右轮
-  符号在 `Core/Src/control/vehicle.c`；换车或改接线后先核对这两处以及实车转向。
+- 电机和舵机一样是一张通道表（`Core/Src/driver/motor.c`），一行一个轮电机：PWM
+  定时器/通道、IN2 方向脚、编码器定时器、计数方向、每转计数、PID 增益。**加一个
+  轮电机 = 加一行表项加一个 id**（`motor_id_t`，同时是 A/B/C/D 的遥测顺序）。
+- 轮位到电机 id 的映射（`WheelMap`：LF/RF/LR/RR → MOTOR_C/B/D/A）与左侧轮的符号
+  在 `Core/Src/control/vehicle.c`，编码器方向在 motor.c 对应那一行；换车或改接线
+  后先核对这两处以及实车转向。
 
 ## 舵机与云台（TIM9）
 
@@ -272,8 +277,8 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
   窗口在 `app_config.h` 的 `APP_SERVO_YAW_PULSE_*_US`，模型限位在
   `APP_GIMBAL_PAN_MAX`，两者要一起改（没有编译期校验）。
   `actual_pan/actual_tilt` 仍是模型积分值，没有编码器反馈。
-- 底盘的轮径、轮距、轮位映射、编码器方向和左右轮符号都是实车标定常量
-  （`vehicle.h`、`motor.c` 与 `vehicle.c`），换车或改接线后必须重新核对；
+- 底盘的轮径、轮距、轮位映射、编码器方向和左侧轮符号都是实车标定常量
+  （`vehicle.h`、`vehicle.c` 与 `driver/motor.c`），换车或改接线后必须重新核对；
   底盘只有四轮编码器测速，没有里程计、IMU 或电流反馈。
 - 电机没有电流采样和堵转/过热保护；速度上限由 `MOTOR_MAX_RPM`（100 RPM，约
   0.47 m/s）限制。

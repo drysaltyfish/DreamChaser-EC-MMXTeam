@@ -11,6 +11,10 @@
 #include "driver/motor.h"
 #include "protocol/protocol_messages.h"
 
+/* The wire message and the motor bank must agree on how many wheels exist. */
+_Static_assert(PROTO_MOTOR_COUNT == (uint32_t)MOTOR_COUNT,
+               "MOTOR_STATUS and driver/motor.h disagree on the wheel count");
+
 static bool s_gimbal_seen;
 static ProtoGimbalStatus s_last_gimbal;
 static uint32_t s_last_gimbal_ms;

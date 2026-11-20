@@ -2,11 +2,27 @@
 
 #include <math.h>
 
-Vehicle vehicle = {
-    /* Wheel positions follow the wiring: A = right-rear, B = right-front,
-     * C = left-front, D = left-rear. */
-    .RR = &MotorA_Handle, .RF = &MotorB_Handle, .LF = &MotorC_Handle, .LR = &MotorD_Handle,
-    .target_vx_n = 0.0f,  .target_vy_n = 0.0f,  .target_wz_n = 0.0f,
+/*
+ * The wheel table is the entire wiring of the chassis: one row per wheel
+ * position, holding the motor id that drives it. Moving a motor connector or
+ * swapping two wheels is a data change here plus a row in driver/motor.c, not a
+ * change to the kinematics.
+ *
+ * Wheel positions follow the wiring: A = right-rear, B = right-front,
+ * C = left-front, D = left-rear.
+ */
+typedef struct {
+    motor_id_t lf;
+    motor_id_t rf;
+    motor_id_t lr;
+    motor_id_t rr;
+} WheelMap;
+
+static const WheelMap s_wheels = {
+    .lf = MOTOR_C,
+    .rf = MOTOR_B,
+    .lr = MOTOR_D,
+    .rr = MOTOR_A,
 };
 
 #define TWO_PI 6.2831853f
@@ -30,10 +46,6 @@ void Vehicle_SetVelocity(float vx_n, float vy_n, float wz_n) {
     else if (wz_n < -1.0f)
         wz_n = -1.0f;
 
-    vehicle.target_vx_n = vx_n;
-    vehicle.target_vy_n = vy_n;
-    vehicle.target_wz_n = wz_n;
-
     /* 2) 归一化量 → 物理量 */
     const float vx = vx_n * V_MAX;
     const float vy = vy_n * V_MAX;
@@ -56,8 +68,10 @@ void Vehicle_SetVelocity(float vx_n, float vy_n, float wz_n) {
         RR_rpm *= scale;
     }
 
-    vehicle.LF->target_rpm = -LF_rpm;
-    vehicle.RF->target_rpm = RF_rpm;
-    vehicle.LR->target_rpm = -LR_rpm;
-    vehicle.RR->target_rpm = RR_rpm;
+    /* 5) 轮位 → 电机。左侧电机（C/D）的正转方向与车体前进方向相反，符号在这里
+     *    抵消；编码器方向是同一件事的另一半，在 motor.c 那一行里。 */
+    Motor_SetTargetRpm(s_wheels.lf, -LF_rpm);
+    Motor_SetTargetRpm(s_wheels.rf, RF_rpm);
+    Motor_SetTargetRpm(s_wheels.lr, -LR_rpm);
+    Motor_SetTargetRpm(s_wheels.rr, RR_rpm);
 }
