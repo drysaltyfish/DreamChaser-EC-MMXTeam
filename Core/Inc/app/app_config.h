@@ -57,9 +57,30 @@ extern UART_HandleTypeDef huart5;
 #define APP_LINK_POLL_MS 10u
 #define APP_COMMAND_WAIT_MS 100u
 
-/* Gimbal model: 0.01 degree units. */
+/* Servo pulse windows: the widest pulse each linkage may be driven with before
+ * it runs into the frame. This is the mechanical hard stop, written in the unit
+ * the linkage was measured in; driver/servo.c clamps every write to it, so
+ * neither an angle command nor a bench pulse can push past it.
+ *
+ * The servo itself strokes 500..2500 us (driver/servo.h). A window narrower
+ * than that only takes away the end the linkage cannot use - it does not
+ * rescale the angle scale, the axis simply stops short of the servo's own
+ * travel. Only yaw is restricted today: the camera head hits the frame above
+ * 2100 us. */
+#define APP_SERVO_YAW_PULSE_MIN_US 500u
+#define APP_SERVO_YAW_PULSE_MAX_US 2100u
+#define APP_SERVO_PITCH_PULSE_MIN_US 500u
+#define APP_SERVO_PITCH_PULSE_MAX_US 2500u
+
+/* Gimbal model: 0.01 degree units.
+ *
+ * The pan limit is what the yaw window allows, not what the servo allows:
+ * 2000 us over 180 deg puts 2100 us at +54 deg. Keeping the model inside the
+ * window means STATUS reports a pan the head can actually reach, and an
+ * overshooting command comes back with ACK_CLAMPED instead of being silently
+ * cut by the pulse clamp. Tilt still uses the whole 500..2500 us stroke. */
 #define APP_GIMBAL_PAN_MIN (-9000)
-#define APP_GIMBAL_PAN_MAX (9000)
+#define APP_GIMBAL_PAN_MAX (5400)
 #define APP_GIMBAL_TILT_MIN (0)
 #define APP_GIMBAL_TILT_MAX (9000)
 #define APP_GIMBAL_MAX_SPEED_LSB_PER_S 9000u

@@ -11,7 +11,7 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
 - 底盘链路：UART5（PC12 TX / PD2 RX），115200 8N1，DMA Circular
 - 控制周期：云台、底盘各 50 Hz；四轮电机编码器闭环 100 Hz（10 ms）
 - 底盘执行：TIM8 四路 PWM（约 20 kHz）+ IN2 方向，TIM1–TIM4 正交编码器
-- 云台执行：TIM9 CH1/CH2（PE5/PE6），50 Hz，500–2500 µs 舵机脉冲
+- 云台执行：TIM9 CH1/CH2（PE5/PE6），50 Hz，500–2500 µs 舵机脉冲；YAW 机构窗口 500–2100 µs
 - 协议：帧格式、命令、状态机与对接说明见 [docs/protocol.md](docs/protocol.md)
 
 ## 功能概览
@@ -37,9 +37,9 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
 - **遥测**：PI 收 `GIMBAL_STATUS`（1 Hz/变化），BT 收 `CHASSIS_STATUS`
   （10 Hz/变化）和 `MOTOR_STATUS`（10 Hz，四轮 `present_mask = 0x0F`）。
 - **可配置**：串口绑定、DMA/环形缓冲、任务优先级/栈、队列深度、控制周期、超时、
-  云台限位和底盘加速度集中在 `Core/Inc/app/app_config.h`；舵机通道表（定时器、通道、
-  行程、脉宽端点、方向）在 `Core/Src/driver/servo.c`，轮距/轮径、编码器方向、PID 增益
-  和电机上限在 `vehicle.h` / `motor.c`。
+  云台限位、舵机机构窗口和底盘加速度集中在 `Core/Inc/app/app_config.h`；舵机通道表
+  （定时器、通道、标定端点、方向）在 `Core/Src/driver/servo.c`，轮距/轮径、编码器方向、
+  PID 增益和电机上限在 `vehicle.h` / `motor.c`。
 
 ## 构建
 
@@ -192,14 +192,24 @@ DMA 尺寸、任务优先级/栈、队列深度、控制周期、超时、云台
   `SERVO_GIMBAL_PITCH` = TIM9_CH2 / PE6（tilt）
 - 50 Hz：PSC = 168-1、ARR = 20000-1；167.936 MHz / 168 / 20000 ≈ 49.98 Hz，
   比较值 1 个计数约 1.0004 µs
-- 比较值就是脉宽微秒数；每个舵机按**自己那一行**的端点钳位（默认 500..2500）
+- 比较值就是脉宽微秒数。每个通道有两组数，互不混用：
+  - **标定**（表里的 `pulse_min_us` / `pulse_max_us`）：舵机自己 500..2500 µs 满行程
+    对应哪段角度（`angle_min` / `angle_max`），角度刻度由它推出；
+  - **机构窗口**（`app_config.h` 的 `APP_SERVO_*_PULSE_MIN/MAX_US`）：这条连杆实际
+    能走到哪，撞机件之前的硬限位。任何一次写入（角度命令或试脉宽）都钳到这里。
+- 现在只有 YAW 被机构窗口限制：相机头超过 2100 µs 会撞到其它构件，所以窗口是
+  500..2100 µs，模型限位 `APP_GIMBAL_PAN_MAX` 也相应收到 +54°（2000 µs / 180°
+  → 2100 µs 就是 +54°）。这样 STATUS 上报的 pan 一定是真实可达的，越界命令回
+  `ACK_CLAMPED`，而不是被驱动层悄悄切一刀
 - `Servo_Init()` 以 0% 占空比逐通道起动 PWM，所有舵机保持无脉冲
-- `Servo_SetAngle(id, angle)` 把 0.01° 角度按该行行程线性映射成脉宽：
-  pan -90..90° → 500..2500 µs，tilt 0..90° → 500..2500 µs
+- `Servo_SetAngle(id, angle)` 把 0.01° 角度按该行标定线性映射成脉宽，再钳到机构
+  窗口：pan -90..90° → 500..2500 µs（窗口 500..2100 µs，可用到 +54°），
+  tilt 0..90° → 500..2500 µs
 - 舵机模块**没有** release 接口：写入过一次脉宽之后，通道就一直保持那个比较值，
   舵机持续出力。要“回初始位置”就发一条正常的角度命令，不需要也不允许先松开
-- 标定只改表里那一行：行程只到 1500..2500 µs 就改该行 `pulse_min_us`，
-  机构装反就置 `inverted`；`Servo_SetPulse(id, us)` 用于直接试单个舵机
+- 改限位分两类，都是数据：撞机件 → 改 `APP_SERVO_*_PULSE_*_US`，并把对应的
+  `APP_GIMBAL_*_MIN/MAX` 收到窗口端点算出的角度；换舵机或装反 → 改通道表那一行的
+  标定端点或 `inverted`；`Servo_SetPulse(id, us)` 用于直接试单个舵机（同样受窗口限制）
 - `GimbalPort` 现在只剩“云台两轴 → 两个舵机 id”的映射，脉宽运算全部下沉到舵机模块
 
 ### 扩展机械臂
@@ -258,8 +268,9 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
 
 ## 已知限制
 
-- 云台舵机使用 500..2500 µs 线性映射，脉冲端点按标准舵机假设；实际机械行程、
-  方向和限位是 `Core/Src/driver/servo.c` 通道表里的标定数据（每行一份）。
+- 云台舵机使用 500..2500 µs 标定映射；YAW 的机构窗口是 500..2100 µs，对应 +54°。
+  窗口在 `app_config.h` 的 `APP_SERVO_YAW_PULSE_*_US`，模型限位在
+  `APP_GIMBAL_PAN_MAX`，两者要一起改（没有编译期校验）。
   `actual_pan/actual_tilt` 仍是模型积分值，没有编码器反馈。
 - 底盘的轮径、轮距、轮位映射、编码器方向和左右轮符号都是实车标定常量
   （`vehicle.h`、`motor.c` 与 `vehicle.c`），换车或改接线后必须重新核对；

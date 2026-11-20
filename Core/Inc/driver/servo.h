@@ -4,10 +4,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Standard hobby servos: 50 Hz refresh, 500..2500 us pulse width.
+/* Standard hobby servos: 50 Hz refresh, 500..2500 us full stroke.
  *
- * The per-servo travel, pulse endpoints and direction are not here: they are
- * rows in the channel table in driver/servo.c. */
+ * These are the servo's own endpoints - the calibration its angle scale is
+ * derived from. What a *linkage* may actually use is narrower and lives next to
+ * the machine's other limits in app_config.h; the channel table in
+ * driver/servo.c pairs the two per row. */
 #define SERVO_PULSE_MIN_US 500u
 #define SERVO_PULSE_MAX_US 2500u
 
@@ -33,10 +35,10 @@ typedef enum {
 /** Starts every configured channel at 0% duty, so all servos stay idle. */
 void Servo_Init(void);
 
-/** Writes an absolute angle in 0.01 degree units, clamped to the servo travel. */
+/** Writes an absolute angle in 0.01 degree units, clamped to the channel travel. */
 void Servo_SetAngle(servo_id_t id, int16_t angle);
 
-/** Writes a raw pulse width for calibration, clamped to the servo pulse range. */
+/** Writes a raw pulse width for calibration, clamped to the channel's window. */
 void Servo_SetPulse(servo_id_t id, uint16_t pulse_us);
 
 #endif /* SERVO_H */

@@ -12,9 +12,23 @@
  * second timer (the arm will need TIM5, TIM9 has only two channels) is a data
  * change rather than a rewrite.
  *
- * The pulse endpoints are the calibration knobs. A linkage that uses a smaller
- * travel, for example a pitch servo limited to 1500..2500 us, only changes its
- * own row.
+ * A row states two different things, and they must not be confused:
+ *
+ *   angle_min/angle_max + pulse_min_us/pulse_max_us
+ *       the calibration: the pulses this servo reaches at the ends of its own
+ *       stroke. The angle scale (microseconds per 0.01 degree) is derived from
+ *       the pair, so editing them rescales every angle command on the channel.
+ *       They describe the servo, not the machine.
+ *
+ *   travel_min_us/travel_max_us
+ *       the window this *linkage* may be driven with before it hits the frame.
+ *       The numbers sit in app_config.h next to the gimbal angle limits,
+ *       because they belong to the machine. Every write is clamped to it, so
+ *       even a mis-tuned angle limit cannot drive the mechanism into its stop.
+ *
+ * Only the yaw linkage is restricted today: the camera head collides with the
+ * frame above 2100 us, which is why its row stops 400 us short of the servo's
+ * own 2500 us endpoint.
  */
 typedef struct {
     TIM_HandleTypeDef* htim;
@@ -23,6 +37,8 @@ typedef struct {
     int16_t angle_max;
     uint16_t pulse_min_us;
     uint16_t pulse_max_us;
+    uint16_t travel_min_us;
+    uint16_t travel_max_us;
     bool inverted; /* swaps the pulse direction against the angle */
 } ServoChannel;
 
@@ -31,20 +47,24 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim9,
             .channel = TIM_CHANNEL_1,
-            .angle_min = APP_GIMBAL_PAN_MIN,
-            .angle_max = APP_GIMBAL_PAN_MAX,
+            .angle_min = -9000,
+            .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
             .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_YAW_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_YAW_PULSE_MAX_US,
             .inverted = false,
         },
     [SERVO_GIMBAL_PITCH] =
         {
             .htim = &htim9,
             .channel = TIM_CHANNEL_2,
-            .angle_min = APP_GIMBAL_TILT_MIN,
-            .angle_max = APP_GIMBAL_TILT_MAX,
+            .angle_min = 0,
+            .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
             .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_PITCH_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_PITCH_PULSE_MAX_US,
             .inverted = false,
         },
 };
@@ -56,24 +76,27 @@ static const ServoChannel* ChannelOf(servo_id_t id) {
     return &s_servos[id];
 }
 
-static uint16_t ClampPulse(const ServoChannel* servo, int32_t pulse_us) {
-    if (pulse_us < (int32_t)servo->pulse_min_us) {
-        return servo->pulse_min_us;
+/* The mechanical window has the last word: whatever the angle scale produced,
+ * nothing outside what the linkage allows leaves this module. */
+static uint16_t ClampTravel(const ServoChannel* servo, int32_t pulse_us) {
+    if (pulse_us < (int32_t)servo->travel_min_us) {
+        return servo->travel_min_us;
     }
-    if (pulse_us > (int32_t)servo->pulse_max_us) {
-        return servo->pulse_max_us;
+    if (pulse_us > (int32_t)servo->travel_max_us) {
+        return servo->travel_max_us;
     }
     return (uint16_t)pulse_us;
 }
 
-/* Linear map from the servo travel onto its pulse range. A zero-width travel
- * degenerates to the minimum pulse instead of dividing by zero. */
+/* Linear map from the servo travel onto its pulse range (the calibration), then
+ * clamped to the mechanical window. A zero-width travel degenerates to the
+ * minimum pulse instead of dividing by zero. */
 static uint16_t AngleToPulse(const ServoChannel* servo, int16_t angle) {
     int32_t minimum = servo->angle_min;
     int32_t maximum = servo->angle_max;
     int32_t span = maximum - minimum;
     if (span <= 0) {
-        return servo->pulse_min_us;
+        return ClampTravel(servo, servo->pulse_min_us);
     }
 
     int32_t clamped = angle;
@@ -89,13 +112,13 @@ static uint16_t AngleToPulse(const ServoChannel* servo, int16_t angle) {
     }
 
     int32_t pulse_span = (int32_t)servo->pulse_max_us - (int32_t)servo->pulse_min_us;
-    return ClampPulse(servo, (int32_t)servo->pulse_min_us + travelled * pulse_span / span);
+    return ClampTravel(servo, (int32_t)servo->pulse_min_us + travelled * pulse_span / span);
 }
 
 void Servo_Init(void) {
     for (uint32_t i = 0u; i < (uint32_t)SERVO_COUNT; i++) {
         const ServoChannel* servo = &s_servos[i];
-        __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 500u);
+        __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 0u);
         if (HAL_TIM_PWM_Start(servo->htim, servo->channel) != HAL_OK) {
             Error_Handler();
         }
@@ -115,5 +138,5 @@ void Servo_SetPulse(servo_id_t id, uint16_t pulse_us) {
     if (servo == NULL) {
         return;
     }
-    __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, ClampPulse(servo, pulse_us));
+    __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, ClampTravel(servo, pulse_us));
 }
