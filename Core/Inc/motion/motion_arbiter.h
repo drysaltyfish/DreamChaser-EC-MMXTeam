@@ -27,7 +27,8 @@ typedef struct {
 typedef enum {
     ARBITER_ACTUATOR_GIMBAL = 0,
     ARBITER_ACTUATOR_CHASSIS = 1,
-    ARBITER_ACTUATOR_COUNT = 2
+    ARBITER_ACTUATOR_ARM = 2,
+    ARBITER_ACTUATOR_COUNT = 3
 } arbiter_actuator_t;
 
 /**
@@ -68,6 +69,7 @@ typedef struct {
     proto_owner_t owner;
     proto_gimbal_state_t gimbal_state;
     proto_motion_state_t motion_state;
+    proto_arm_state_t arm_state;
 
     /** One sequence stream per actuator, indexed by arbiter_actuator_t. */
     ArbiterChannel channel[ARBITER_ACTUATOR_COUNT];
@@ -92,6 +94,15 @@ arbiter_admit_t Arbiter_AdmitGimbalMotion(MotionArbiter* arbiter, uint8_t seq, u
 
 /** Velocity-admission policy: owns the chassis channel. zero means all three axes are zero. */
 arbiter_admit_t Arbiter_AdmitVelocity(MotionArbiter* arbiter, uint8_t seq, bool zero, uint32_t now);
+
+/**
+ * Angle-admission policy for the arm.
+ *
+ * DENIED means the arm mode is not active (the caller answers ERROR(STATE));
+ * BUSY means another actuator owns the motion resource. Only the BT link may
+ * call this - the link whitelist lives in the command router.
+ */
+arbiter_admit_t Arbiter_AdmitArmAngles(MotionArbiter* arbiter, uint8_t seq, uint32_t now);
 
 /** Stores the flags of the acknowledgement for the accepted sequence. */
 void Arbiter_SetAckFlags(MotionArbiter* arbiter, arbiter_actuator_t actuator, uint8_t flags);

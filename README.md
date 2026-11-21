@@ -1,15 +1,15 @@
 # Fusai
 
-STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **v2.1 双链路
+STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **v2.2 双链路
 互斥运动协议**。树莓派通过 USART3 只控制云台，BLE 4.0 蓝牙模块（`hc05V2.3_le`）
-通过 UART5 只控制四轮全向底盘；
-两条链路共用同一个运动仲裁器，云台和底盘不能同时运动。仓库同时提供 Python SDK
-（[sdk/](sdk/README.md)）和完整的协议说明（[docs/protocol.md](docs/protocol.md)）。
+通过 UART5 只控制四轮全向底盘与五自由度机械臂；
+两条链路共用同一个运动仲裁器，云台、底盘、机械臂不能同时运动。仓库同时提供 Python
+SDK（[sdk/](sdk/README.md)）和完整的协议说明（[docs/protocol.md](docs/protocol.md)）。
 
 - MCU：STM32F407VETx，167.936 MHz（12.288 MHz HSE），512 KB Flash / 128 KB SRAM
 - 云台链路：USART3（PB10 TX / PB11 RX），115200 8N1，DMA Circular
 - 底盘链路：UART5（PC12 TX / PD2 RX），115200 8N1，DMA Circular
-- 控制周期：云台、底盘各 50 Hz；四轮电机编码器闭环 100 Hz（10 ms）
+- 控制周期：云台、机械臂、底盘各 50 Hz；四轮电机编码器闭环 100 Hz（10 ms）
 - 底盘执行：TIM8 四路 PWM（约 20 kHz）+ IN2 方向，TIM1–TIM4 正交编码器
 - 云台执行：TIM9 CH1/CH2（PE5/PE6），50 Hz，500–2500 µs 舵机脉冲；YAW 机构窗口 500–2100 µs
 - 协议：帧格式、命令、状态机与对接说明见 [docs/protocol.md](docs/protocol.md)
@@ -18,13 +18,14 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
 
 - **帧层**：`AA 55 | LEN | CMD | DATA | CRC16 | 0D`，CRC-16/MODBUS，0xAA 转义，
   支持 `AA 55` 重同步。
-- **双链路**：云台命令只接受来自 PI 链路，底盘命令只接受来自 BT 链路；走错链路回
-  `ERROR(WRONG_LINK)`，不会执行。
+- **双链路**：云台命令只接受来自 PI 链路，底盘与机械臂命令只接受来自 BT 链路；
+  走错链路回 `ERROR(WRONG_LINK)`，不会执行。
 - **自定义消息**：PI 与 BT 都可发 `CUSTOM_MESSAGE(0x06)`（DATA = flag + 最多
   240 字节 body），固件原样转发到另一条链路；flag 为 LOG / PUZZLE_DETAIL。没有
   ACK/重传，目标链路发送队列满时丢弃。
-- **互斥仲裁**：owner 取值为 NONE / GIMBAL / CHASSIS / ESTOP_FAULT；云台运动期间
-  底盘非零速度被拒绝，底盘运动或未完全停止期间云台命令被拒绝。
+- **互斥仲裁**：owner 取值为 NONE / GIMBAL / CHASSIS / ARM / ESTOP_FAULT；云台
+  运动期间底盘非零速度被拒绝，底盘运动或未完全停止期间云台命令被拒绝，机械臂模式
+  只在底盘停稳、云台空闲时才能进入。
 - **四轮底盘**：`SET_VELOCITY` 的 vx/vy/omega 经斜坡与准入后交给 `ChassisPort`，
   `Vehicle_SetVelocity` 完成全向轮运动学解算和四轮统一限幅，输出 A/B/C/D 的
   RPM 目标；每轮 10 ms 编码器测速 + PID 闭环，经 TIM8 PWM 与 IN2 方向脚驱动。
@@ -34,8 +35,13 @@ STM32F407 机器人主控固件：FreeRTOS + STM32 HAL + CMake/Ninja，实现 **
   唯一真正松开舵机的方式是断电。
 - **安全**：`SET_MODE(3)` 在解析层立即急停，不进入命令队列；速度 300 ms 超时；
   每条链路独立心跳（500 ms），PI 掉线只停住云台（保持位置），BT 掉线按最大减速度停车。
+- **机械臂**：`SET_MODE(4)` 进入机械臂模式，`SET_ARM_ANGLES(0x07)` 一次写五个
+  关节（转盘 + 3 个水平关节 + 夹爪，单位 0.01°），`GET_ARM_POSITIONS(0x08)` 请求
+  一帧 `ARM_STATUS(0x89)`。没有插值、没有到位判定；退出、急停、掉线都只冻结，
+  角度保存在模型里，再次进入不会从 0 开始。
 - **遥测**：PI 收 `GIMBAL_STATUS`（1 Hz/变化），BT 收 `CHASSIS_STATUS`
-  （10 Hz/变化）和 `MOTOR_STATUS`（10 Hz，四轮 `present_mask = 0x0F`）。
+  （10 Hz/变化）、`MOTOR_STATUS`（10 Hz，四轮 `present_mask = 0x0F`）和按需的
+  `ARM_STATUS`。
 - **可配置**：串口绑定、DMA/环形缓冲、任务优先级/栈、队列深度、控制周期、超时、
   云台限位、舵机机构窗口和底盘加速度集中在 `Core/Inc/app/app_config.h`；舵机通道表
   （定时器、通道、标定端点、方向）在 `Core/Src/driver/servo.c`，电机通道表（PWM 通道、
@@ -76,12 +82,14 @@ chassis = FusaiClient(
 )                                                         # BLE 底盘
 ~~~
 
-在错误链路上调用云台/底盘方法会抛出 `WrongLinkError`，不会发出帧。两条链路各有
-独立的 `GIMBAL_STATUS` / `CHASSIS_STATUS` 回调与等待方法。SDK 还保留十字路点、
-最小二乘雅可比估计等标定辅助工具，但固件当前不提供标定命令，也不写 Flash。
-SDK 0.6.0 已封装 `CUSTOM_MESSAGE(0x06)`：LOG 用 `send_log()` / `on_custom_message`，
-PUZZLE_DETAIL 用 `request_puzzle_detail()` / `on_puzzle_request` /
-`wait_puzzle_detail()`，一棵完整迷宫走一帧、不分片。
+在错误链路上调用云台/底盘/机械臂方法会抛出 `WrongLinkError`，不会发出帧。每条链路
+各有独立的 `GIMBAL_STATUS` / `CHASSIS_STATUS` 回调与等待方法；机械臂状态用
+`GET_ARM_POSITIONS` 按需读取（`get_arm_positions()` / `wait_arm_status()`），
+没有周期推送。SDK 0.7.0 已封装 `CUSTOM_MESSAGE(0x06)`：LOG 用 `send_log()` /
+`on_custom_message`，PUZZLE_DETAIL 用 `request_puzzle_detail()` /
+`on_puzzle_request` / `wait_puzzle_detail()`，一棵完整迷宫走一帧、不分片。SDK
+还保留十字路点、最小二乘雅可比估计等标定辅助工具，但固件当前不提供标定命令，也不写
+Flash。
 
 ~~~bash
 cd sdk
@@ -193,8 +201,11 @@ TIM8 PWM。
 一行，写清定时器、通道、角度行程、脉宽端点和方向取反。**加一个舵机 = 加一行表项
 加一个 id**，换定时器也只是改数据而不是改模块。
 
-- 当前两行：`SERVO_GIMBAL_YAW` = TIM9_CH1 / PE5（pan），
+- 当前两行已绑定：`SERVO_GIMBAL_YAW` = TIM9_CH1 / PE5（pan），
   `SERVO_GIMBAL_PITCH` = TIM9_CH2 / PE6（tilt）
+- 另有五行机械臂舵机（`SERVO_ARM_YAW` / `SERVO_ARM_JOINT_1..3` /
+  `SERVO_ARM_GRIPPER`）`htim = NULL`：id、角度行程与脉宽窗口都已就位，
+  `Servo_Init` 与每次写入都会跳过未绑定行，接实机时只改这五行的定时器/通道端点
 - 50 Hz：PSC = 168-1、ARR = 20000-1；167.936 MHz / 168 / 20000 ≈ 49.98 Hz，
   比较值 1 个计数约 1.0004 µs
 - 比较值就是脉宽微秒数。每个通道有两组数，互不混用：
@@ -217,17 +228,24 @@ TIM8 PWM。
   标定端点或 `inverted`；`Servo_SetPulse(id, us)` 用于直接试单个舵机（同样受窗口限制）
 - `GimbalPort` 现在只剩“云台两轴 → 两个舵机 id”的映射，脉宽运算全部下沉到舵机模块
 
-### 扩展机械臂
+### 机械臂（协议与绑定已就位，硬件留空）
 
-TIM9 只有两个通道，机械臂的 4~5 个舵机需要第二组定时器（F407 上 TIM5 的
-CH1..CH4 即 PA0..PA3，当前空闲）。接入步骤：
+机械臂有五个舵机：转盘（yaw，带动整条臂旋转）、自下而上的三个水平轴关节、
+夹爪。协议 **2.2** 已经定义 `SET_ARM_ANGLES(0x07)` / `GET_ARM_POSITIONS(0x08)` /
+`ARM_STATUS(0x89)` 与 `SET_MODE(4)`；模型在 `motion/arm.c`，绑定在
+`app/arm_port.c`，舵机 id 在 `servo.h`，五行的脉宽窗口与关节限位在
+`app_config.h`。
 
-1. 在 CubeMX 里配置新定时器的 PWM 通道和引脚，重新生成代码；
-2. 在 `servo.h` 的 `servo_id_t` 末尾追加 id，并同步 `SERVO_COUNT`；
-3. 在 `servo.c` 的通道表里加对应行（定时器、通道、行程、脉宽端点、方向）；
-4. 新建 `ArmPort`，照 `GimbalPort` 的形状把关节名映射到 id。
+当前这五行是**未绑定**的（`htim = NULL`）：协议、模型、仲裁与状态机都能工作，
+只是不落到硬件。接实机的步骤：
 
-舵机模块本身不需要改动。
+1. 在 CubeMX 里配置第二组 50 Hz PWM（F407 上 TIM5 的 CH1..CH4 即 PA0..PA3，
+   当前空闲；第五个通道需要另一个定时器通道），重新生成代码；
+2. 把 `servo.c` 五行里的 `htim/channel` 和标定端点填上；
+3. 把 `APP_SERVO_ARM_*_PULSE_*_US` 与 `APP_ARM_*_MIN/MAX` 改成实测值；
+4. 复核 `arm_port.c` 的“关节 → 舵机 id”绑定。
+
+舵机模块、协议、仲裁器和 SDK 都不需要再改。
 
 ## 运行概览
 
@@ -239,14 +257,14 @@ CH1..CH4 即 PA0..PA3，当前空闲）。接入步骤：
 | --- | ---: | ---: | --- |
 | link_pi / link_bt | 5 | 512 | 各自的 UART 接收、协议解析、心跳直通、急停优先处理 |
 | command | 4 | 512 | 共享命令队列分发、心跳超时检查 |
-| gimbal | 3 | 256 | 云台 50 Hz 步进 |
+| pose | 3 | 256 | 云台 50 Hz 步进 + 机械臂角度写回 |
 | chassis | 3 | 256 | 底盘 50 Hz 步进、速度超时、减速 |
 | tx_pi / tx_bt | 2 | 512 | 各自的发送队列编码与串口发送 |
 | telemetry | 1 | 384 | 两链路 READY/状态、10 Hz 电机遥测 |
 | motor | 4 | 512 | 10 ms 四轮编码器采样、滤波与 PID，由 `Motor_Init()` 创建，TIM10 中断唤醒 |
 
 上电后两条链路各发送一次 3 字节 `READY`：PI 的 flags 为 `HAS_GIMBAL`，BT 的
-flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件在该链路收到
+flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY | HAS_ARM`。客户端晚连接时，固件在该链路收到
 首个 `HEARTBEAT` 时补发一次 `READY`。两条链路的心跳分别计时；从未收到过心跳的
 链路不会超时，因此只接树莓派或只接蓝牙都能独立工作。
 
@@ -255,24 +273,29 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
 - `SET_MODE(3)` 在解析层立即急停，不进入命令队列。急停的语义是**暂停运动**，
   不是恢复初始状态：
   - 底盘：四轮按最大减速度停车；
-  - 云台（以及将来的机械臂）：**冻结在原地**——取消路点、目标置为当前实际
-    位置，机构固定不动；
+  - 云台与机械臂：**冻结在原地**——云台取消路点、目标置为当前位置，机械臂停止
+    写舵机，两者的通道都保持最后脉宽；
   - owner 进入 `ESTOP_FAULT`，只接受 `SET_MODE(0)` 退出。
 - **舵机在任何情况下都不会被释放**。固件里没有 release 调用：不写比较值就等于
   保持，因此急停、掉线、`SET_MODE(0)` 之后舵机仍然按最后脉宽出力，机构被顶在
   原地。唯一让舵机松开的办法是断电；要让机构回初始位置，由上位机发一条正常的
   角度命令走过去。
-- `SET_MODE(0)` 按链路停止跟随并交还运动权：PI 只处理云台，BT 只处理底盘；
-  急停锁存时任一链路都可全局解除。
+- `SET_MODE(0)` 按链路停止跟随并交还运动权：PI 只处理云台，BT 同时释放底盘与
+  机械臂；急停锁存时任一链路都可全局解除。机械臂退出时五个角度保留，不从 0 开始。
 - 300 ms 没有新的非零速度命令，底盘按正常减速度停车。
-- PI 心跳超时只交还 `GIMBAL` 并让云台停住（保持位置），不影响底盘；BT 心跳超时
-  让底盘按最大减速度停车，停稳后交还 `CHASSIS`，不影响云台。
+- PI 心跳超时只交还 `GIMBAL` 并让云台停住（保持位置），不影响底盘与机械臂；
+  BT 心跳超时让底盘按最大减速度停车、冻结机械臂并交还 `ARM`（角度保留），
+  不影响云台。
 - 连续 5 帧 CRC 错误上报一次 `ERROR 0x01`；帧格式错误上报 `ERROR 0x02`。
-- 云台运动命令与底盘速度命令共享互斥仲裁：云台运动期间底盘速度命令被拒绝，
-  底盘运动/未完全停止期间云台运动命令被拒绝。
+- 云台运动命令、底盘速度命令与机械臂命令共享互斥仲裁：云台运动期间底盘非零
+  速度与机械臂模式被拒绝；底盘运动/未完全停止期间云台命令与机械臂模式被拒绝；
+  机械臂模式下云台命令与非零速度命令被拒绝。云台正在跟踪时 BT 进不了机械臂模式
+  （云台优先），反之亦然。
 
 ## 已知限制
 
+- 机械臂五个舵机的通道行仍是 `htim = NULL` 的占位（未接线），关节限位与脉宽
+  窗口也是占位值；协议、模型和绑定已完整，SDK 可先联调。
 - 云台舵机使用 500..2500 µs 标定映射；YAW 的机构窗口是 500..2100 µs，对应 +54°。
   窗口在 `app_config.h` 的 `APP_SERVO_YAW_PULSE_*_US`，模型限位在
   `APP_GIMBAL_PAN_MAX`，两者要一起改（没有编译期校验）。
@@ -286,14 +309,16 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY`。客户端晚连接时，固件�
   没有序号、ACK、重传或分片，固件不校验 UTF-8，目标链路发送队列满时静默丢弃。
 - 急停中的“激光关闭”未实现：仓库没有激光驱动。
 - 云台到达目标不会额外发送异步 ACK，上位机通过 `GIMBAL_STATUS` 中的实际角度判断。
-- 2.1 不包含标定、零点和 Flash 持久化；云台使用 `APP_GIMBAL_*` 固定限位。
-  后续工作见 [docs/protocol.md](docs/protocol.md) 的 TODO 一节。
+- 2.2 不包含标定、零点和 Flash 持久化；云台使用 `APP_GIMBAL_*` 固定限位，
+  机械臂使用 `APP_ARM_*` 占位限位。机械臂没有位置回读，`ARM_STATUS` 报的是最后
+  命令值；断电后状态丢失。后续工作见 [docs/protocol.md](docs/protocol.md) 的 TODO 一节。
 - 未启用独立看门狗（IWDG）。
 - 没有宿主机单元测试环境（开发机无 host gcc/clang），当前以目标板编译和 SDK 单测
   验证为主。
 
 ## 版本
 
-协议版本 2.1（帧上限提高到 242 字节，`CUSTOM_MESSAGE` 支持 flag + 240 字节 body）。
+协议版本 2.2（在 2.1 的 242 字节帧上限之上增加机械臂模式、五关节角度命令与
+`ARM_STATUS`）。
 版本号在 `Core/Inc/protocol/protocol_defs.h` 的 `PROTO_VERSION_MAJOR` /
 `PROTO_VERSION_MINOR` 中维护，并通过 `READY` 上报。

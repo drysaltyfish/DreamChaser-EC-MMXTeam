@@ -37,14 +37,14 @@ static QueueHandle_t s_command_queue;
 
 static StaticTask_t s_link_tcb[PROTO_LINK_COUNT];
 static StaticTask_t s_command_tcb;
-static StaticTask_t s_gimbal_tcb;
+static StaticTask_t s_pose_tcb;
 static StaticTask_t s_chassis_tcb;
 static StaticTask_t s_tx_tcb[PROTO_LINK_COUNT];
 static StaticTask_t s_telemetry_tcb;
 
 static StackType_t s_link_stack[PROTO_LINK_COUNT][APP_TASK_STACK_LINK];
 static StackType_t s_command_stack[APP_TASK_STACK_COMMAND];
-static StackType_t s_gimbal_stack[APP_TASK_STACK_GIMBAL];
+static StackType_t s_pose_stack[APP_TASK_STACK_POSE];
 static StackType_t s_chassis_stack[APP_TASK_STACK_CHASSIS];
 static StackType_t s_tx_stack[PROTO_LINK_COUNT][APP_TASK_STACK_TX];
 static StackType_t s_telemetry_stack[APP_TASK_STACK_TELEMETRY];
@@ -182,13 +182,17 @@ static void CommandTask(void* argument) {
     }
 }
 
-static void GimbalTask(void* argument) {
+/* One 20 ms task drives both position actuators: the gimbal steps toward its
+ * target, the arm re-asserts its retained angles. They never run at the same
+ * time because the arbiter gives the motion resource to only one of them. */
+static void PoseTask(void* argument) {
     (void)argument;
 
     TickType_t last_wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(APP_CONTROL_PERIOD_MS));
         MotionRuntime_TickGimbal(HAL_GetTick());
+        MotionRuntime_TickArm(HAL_GetTick());
     }
 }
 
@@ -217,8 +221,8 @@ static void CreateTasks(void) {
 
     (void)xTaskCreateStatic(CommandTask, "command", APP_TASK_STACK_COMMAND, NULL, APP_TASK_PRIORITY_COMMAND,
                             s_command_stack, &s_command_tcb);
-    (void)xTaskCreateStatic(GimbalTask, "gimbal", APP_TASK_STACK_GIMBAL, NULL, APP_TASK_PRIORITY_GIMBAL,
-                            s_gimbal_stack, &s_gimbal_tcb);
+    (void)xTaskCreateStatic(PoseTask, "pose", APP_TASK_STACK_POSE, NULL, APP_TASK_PRIORITY_POSE,
+                            s_pose_stack, &s_pose_tcb);
     (void)xTaskCreateStatic(ChassisTask, "chassis", APP_TASK_STACK_CHASSIS, NULL, APP_TASK_PRIORITY_CHASSIS,
                             s_chassis_stack, &s_chassis_tcb);
     (void)xTaskCreateStatic(Telemetry_Task, "telemetry", APP_TASK_STACK_TELEMETRY, NULL,

@@ -5,7 +5,7 @@
 
 /** Wire protocol version implemented by this firmware. */
 #define PROTO_VERSION_MAJOR 2u
-#define PROTO_VERSION_MINOR 1u
+#define PROTO_VERSION_MINOR 2u
 
 /* Frame delimiters. */
 #define PROTO_SOF 0xAAu
@@ -50,6 +50,10 @@ typedef enum {
     PROTO_CMD_SET_TARGET_STREAM = 0x05,
     /* Custom string relayed unchanged between the PI and BT links. */
     PROTO_CMD_CUSTOM_MESSAGE = 0x06,
+    /* Five arm joint angles. The BT link owns the arm; the PI link is refused. */
+    PROTO_CMD_SET_ARM_ANGLES = 0x07,
+    /* Request one ARM_STATUS frame. Read-only: it never takes motion ownership. */
+    PROTO_CMD_GET_ARM_POSITIONS = 0x08,
     PROTO_CMD_HEARTBEAT = 0x10,
     /* 0x11 was CALIBRATE in 1.2; reserved since 1.3. */
     PROTO_CMD_READY = 0x80,
@@ -60,7 +64,8 @@ typedef enum {
     PROTO_CMD_NACK_SEQ_LOST = 0x85,
     PROTO_CMD_ERROR = 0x86,
     PROTO_CMD_MOTOR_STATUS = 0x87,
-    PROTO_CMD_CHASSIS_STATUS = 0x88
+    PROTO_CMD_CHASSIS_STATUS = 0x88,
+    PROTO_CMD_ARM_STATUS = 0x89
 } proto_cmd_t;
 
 /** Error codes carried by ERROR frames. */
@@ -80,7 +85,8 @@ typedef enum {
     PROTO_OWNER_NONE = 0,
     PROTO_OWNER_GIMBAL = 1,
     PROTO_OWNER_CHASSIS = 2,
-    PROTO_OWNER_ESTOP_FAULT = 3
+    PROTO_OWNER_ESTOP_FAULT = 3,
+    PROTO_OWNER_ARM = 4
 } proto_owner_t;
 
 /** Gimbal state reported in GIMBAL_STATUS. */
@@ -91,6 +97,15 @@ typedef enum {
     PROTO_GIMBAL_ERROR = 3,
     PROTO_GIMBAL_ESTOP = 4
 } proto_gimbal_state_t;
+
+/** Arm state reported in ARM_STATUS. Same shape as the gimbal enum. */
+typedef enum {
+    PROTO_ARM_IDLE = 0,
+    PROTO_ARM_ACTIVE = 1,
+    PROTO_ARM_RESERVED = 2,
+    PROTO_ARM_ERROR = 3,
+    PROTO_ARM_ESTOP = 4
+} proto_arm_state_t;
 
 /** Chassis state reported in CHASSIS_STATUS and ACK_MOTION. */
 typedef enum {
@@ -107,7 +122,10 @@ typedef enum {
     PROTO_MODE_RELEASE = 0,
     PROTO_MODE_GIMBAL_TRACKING = 1,
     PROTO_MODE_RESERVED = 2, /* calibration mode in 1.2; rejected since 1.3 */
-    PROTO_MODE_EMERGENCY_STOP = 3
+    PROTO_MODE_EMERGENCY_STOP = 3,
+    /* The BT operator takes the motion resource for the arm. Entering holds the
+     * arm where it stands; leaving freezes it there and keeps the angles. */
+    PROTO_MODE_ARM = 4
 } proto_mode_t;
 
 /** ACK flag bits. */
@@ -133,11 +151,27 @@ typedef enum {
 #define PROTO_STATUS_BT_HEARTBEAT_OK 0x10u
 #define PROTO_STATUS_PI_LINK_LOST 0x20u
 #define PROTO_STATUS_BT_LINK_LOST 0x40u
+/**
+ * ARM_STATUS only: no SET_ARM_ANGLES has been accepted since power-on, so the
+ * reported angles are the model's reset value and not a reached position.
+ */
+#define PROTO_STATUS_ARM_NOT_COMMANDED 0x80u
 
 /** READY flag bits, reported per link. */
 #define PROTO_READY_HAS_GIMBAL 0x01u
 #define PROTO_READY_HAS_CHASSIS 0x02u
 #define PROTO_READY_HAS_MOTOR_TELEMETRY 0x04u
+#define PROTO_READY_HAS_ARM 0x08u
+
+/** Arm joints in wire order: bottom-up, turntable first, gripper last. */
+typedef enum {
+    PROTO_ARM_JOINT_YAW = 0,
+    PROTO_ARM_JOINT_1 = 1,
+    PROTO_ARM_JOINT_2 = 2,
+    PROTO_ARM_JOINT_3 = 3,
+    PROTO_ARM_JOINT_GRIPPER = 4,
+    PROTO_ARM_JOINT_COUNT = 5
+} proto_arm_joint_t;
 
 /** Number of wheels reported by MOTOR_STATUS, in A/B/C/D order. */
 #define PROTO_MOTOR_COUNT 4u

@@ -37,7 +37,7 @@ static void SendNackSeqLost(proto_link_t link, uint8_t command, uint8_t expected
     SendFrame(link, &frame);
 }
 
-static void ReplyGimbalMotion(proto_link_t link, uint8_t command, uint8_t seq, const MotionOutcome* outcome) {
+static void ReplyPositionMotion(proto_link_t link, uint8_t command, uint8_t seq, const MotionOutcome* outcome) {
     switch (outcome->result) {
     case MOTION_RESULT_ACCEPTED:
     case MOTION_RESULT_DUPLICATE:
@@ -93,7 +93,7 @@ static void HandleSetTarget(proto_link_t link, const ProtoFrame* frame, uint32_t
         return;
     }
     MotionOutcome outcome = MotionRuntime_SetTarget(message.seq, message.pan, message.tilt, now);
-    ReplyGimbalMotion(link, frame->cmd, message.seq, &outcome);
+    ReplyPositionMotion(link, frame->cmd, message.seq, &outcome);
 }
 
 static void HandleSetDelta(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
@@ -104,7 +104,7 @@ static void HandleSetDelta(proto_link_t link, const ProtoFrame* frame, uint32_t 
         return;
     }
     MotionOutcome outcome = MotionRuntime_SetDelta(message.seq, message.delta_pan, message.delta_tilt, now);
-    ReplyGimbalMotion(link, frame->cmd, message.seq, &outcome);
+    ReplyPositionMotion(link, frame->cmd, message.seq, &outcome);
 }
 
 static void HandleSetTargetStream(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
@@ -121,7 +121,7 @@ static void HandleSetTargetStream(proto_link_t link, const ProtoFrame* frame, ui
     }
 
     MotionOutcome outcome = MotionRuntime_SetPath(message.seq, points, message.count, now);
-    ReplyGimbalMotion(link, frame->cmd, message.seq, &outcome);
+    ReplyPositionMotion(link, frame->cmd, message.seq, &outcome);
 }
 
 static void HandleSetVelocity(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
@@ -135,6 +135,28 @@ static void HandleSetVelocity(proto_link_t link, const ProtoFrame* frame, uint32
     MotionOutcome outcome =
         MotionRuntime_SetVelocity(message.seq, message.velocity_x, message.velocity_y, message.omega, now);
     ReplyVelocity(link, message.seq, &outcome);
+}
+
+static void HandleSetArmAngles(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
+    ProtoSetArmAngles message;
+
+    if (!Protocol_ParseSetArmAngles(frame, &message)) {
+        CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
+        return;
+    }
+    MotionOutcome outcome = MotionRuntime_SetArmAngles(message.seq, message.angle, now);
+    ReplyPositionMotion(link, frame->cmd, message.seq, &outcome);
+}
+
+/* GET_ARM_POSITIONS is read-only: it answers with ARM_STATUS regardless of the
+ * current owner or mode, and never takes part in arbitration. The reported
+ * angles are the last commanded ones - the arm has no feedback. */
+static void HandleGetArmPositions(proto_link_t link, const ProtoFrame* frame, uint32_t now) {
+    if (frame->data_len != 0u) {
+        CommandRouter_SendError(link, PROTO_ERROR_FRAME, frame->cmd);
+        return;
+    }
+    Telemetry_SendArmStatus(link, now);
 }
 
 /* CUSTOM_MESSAGE is relayed unchanged to the other link. The relay is best
@@ -157,6 +179,14 @@ static void HandleSetMode(proto_link_t link, const ProtoFrame* frame, uint32_t n
     }
 
     if (mode == PROTO_MODE_GIMBAL_TRACKING && link != PROTO_LINK_PI) {
+        CommandRouter_SendError(link, PROTO_ERROR_WRONG_LINK, frame->cmd);
+        return;
+    }
+
+    /* Mode values carry a link: the Pi tracks the gimbal, the Bluetooth
+     * operator drives the arm. A mismatch is a wrong-link error, not a state
+     * error, because the command can never be valid on this endpoint. */
+    if (mode == PROTO_MODE_ARM && link != PROTO_LINK_BT) {
         CommandRouter_SendError(link, PROTO_ERROR_WRONG_LINK, frame->cmd);
         return;
     }
@@ -194,7 +224,8 @@ static bool CommandAllowedOnLink(proto_link_t link, uint8_t command) {
                command == PROTO_CMD_SET_MODE || command == PROTO_CMD_HEARTBEAT;
     }
     if (link == PROTO_LINK_BT) {
-        return command == PROTO_CMD_SET_VELOCITY || command == PROTO_CMD_SET_MODE ||
+        return command == PROTO_CMD_SET_VELOCITY || command == PROTO_CMD_SET_ARM_ANGLES ||
+               command == PROTO_CMD_GET_ARM_POSITIONS || command == PROTO_CMD_SET_MODE ||
                command == PROTO_CMD_CUSTOM_MESSAGE || command == PROTO_CMD_HEARTBEAT;
     }
     return false;
@@ -210,6 +241,8 @@ static bool CommandKnown(uint8_t command) {
     case PROTO_CMD_SET_MODE:
     case PROTO_CMD_SET_TARGET_STREAM:
     case PROTO_CMD_CUSTOM_MESSAGE:
+    case PROTO_CMD_SET_ARM_ANGLES:
+    case PROTO_CMD_GET_ARM_POSITIONS:
     case PROTO_CMD_HEARTBEAT:
         return true;
     default:
@@ -253,6 +286,14 @@ void CommandRouter_HandleFrame(proto_link_t link, const ProtoFrame* frame, uint3
 
     case PROTO_CMD_SET_VELOCITY:
         HandleSetVelocity(link, frame, now);
+        break;
+
+    case PROTO_CMD_SET_ARM_ANGLES:
+        HandleSetArmAngles(link, frame, now);
+        break;
+
+    case PROTO_CMD_GET_ARM_POSITIONS:
+        HandleGetArmPositions(link, frame, now);
         break;
 
     case PROTO_CMD_CUSTOM_MESSAGE:

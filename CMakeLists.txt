@@ -61,10 +61,12 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/protocol/protocol_messages.c
 
     Core/Src/motion/gimbal.c
+    Core/Src/motion/arm.c
     Core/Src/motion/chassis.c
     Core/Src/motion/motion_arbiter.c
 
     Core/Src/app/gimbal_port.c
+    Core/Src/app/arm_port.c
     Core/Src/app/chassis_port.c
     Core/Src/app/tx_queue.c
     Core/Src/app/command_router.c

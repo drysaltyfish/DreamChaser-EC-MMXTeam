@@ -18,7 +18,8 @@
  *
  * The ids index the channel table in driver/servo.c, so the order is part of
  * the interface: append a new servo at the end and add the matching row.
- * The gimbal contributes two rows today; the arm adds its own when it lands.
+ * The gimbal contributes two rows; the arm contributes five more, whose rows
+ * are currently unbound (no timer yet) and therefore inert.
  *
  * The bank has no release call on purpose. A hobby servo only lets go when it
  * loses power, so the firmware never drives a compare back to 0 after the first
@@ -29,7 +30,13 @@
 typedef enum {
     SERVO_GIMBAL_YAW = 0,
     SERVO_GIMBAL_PITCH = 1,
-    SERVO_COUNT = 2
+    /* Arm, bottom-up: turntable, three horizontal joints, gripper. */
+    SERVO_ARM_YAW = 2,
+    SERVO_ARM_JOINT_1 = 3,
+    SERVO_ARM_JOINT_2 = 4,
+    SERVO_ARM_JOINT_3 = 5,
+    SERVO_ARM_GRIPPER = 6,
+    SERVO_COUNT = 7
 } servo_id_t;
 
 /** Starts every configured channel at 0% duty, so all servos stay idle. */

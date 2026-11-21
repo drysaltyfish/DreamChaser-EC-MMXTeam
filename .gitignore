@@ -79,3 +79,6 @@ htmlcov/
 # --- -- 其他 ----
 Fusai.pdf
 Fusai.txt
+
+# Local scratch files (issue bodies, drafts)
+.tmp/

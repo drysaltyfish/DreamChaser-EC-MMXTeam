@@ -67,6 +67,66 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
             .travel_max_us = APP_SERVO_PITCH_PULSE_MAX_US,
             .inverted = false,
         },
+    [SERVO_ARM_YAW] =
+        {
+            .htim = NULL,
+            .channel = 0u,
+            .angle_min = -9000,
+            .angle_max = 9000,
+            .pulse_min_us = SERVO_PULSE_MIN_US,
+            .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_ARM_YAW_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_ARM_YAW_PULSE_MAX_US,
+            .inverted = false,
+        },
+    [SERVO_ARM_JOINT_1] =
+        {
+            .htim = NULL,
+            .channel = 0u,
+            .angle_min = -9000,
+            .angle_max = 9000,
+            .pulse_min_us = SERVO_PULSE_MIN_US,
+            .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_ARM_JOINT_1_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_ARM_JOINT_1_PULSE_MAX_US,
+            .inverted = false,
+        },
+    [SERVO_ARM_JOINT_2] =
+        {
+            .htim = NULL,
+            .channel = 0u,
+            .angle_min = -9000,
+            .angle_max = 9000,
+            .pulse_min_us = SERVO_PULSE_MIN_US,
+            .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_ARM_JOINT_2_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_ARM_JOINT_2_PULSE_MAX_US,
+            .inverted = false,
+        },
+    [SERVO_ARM_JOINT_3] =
+        {
+            .htim = NULL,
+            .channel = 0u,
+            .angle_min = -9000,
+            .angle_max = 9000,
+            .pulse_min_us = SERVO_PULSE_MIN_US,
+            .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_ARM_JOINT_3_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_ARM_JOINT_3_PULSE_MAX_US,
+            .inverted = false,
+        },
+    [SERVO_ARM_GRIPPER] =
+        {
+            .htim = NULL,
+            .channel = 0u,
+            .angle_min = 0,
+            .angle_max = 9000,
+            .pulse_min_us = SERVO_PULSE_MIN_US,
+            .pulse_max_us = SERVO_PULSE_MAX_US,
+            .travel_min_us = APP_SERVO_ARM_GRIPPER_PULSE_MIN_US,
+            .travel_max_us = APP_SERVO_ARM_GRIPPER_PULSE_MAX_US,
+            .inverted = false,
+        },
 };
 
 static const ServoChannel* ChannelOf(servo_id_t id) {
@@ -118,6 +178,10 @@ static uint16_t AngleToPulse(const ServoChannel* servo, int16_t angle) {
 void Servo_Init(void) {
     for (uint32_t i = 0u; i < (uint32_t)SERVO_COUNT; i++) {
         const ServoChannel* servo = &s_servos[i];
+        if (servo->htim == NULL) {
+            /* Declared but not wired yet; nothing to start. */
+            continue;
+        }
         __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 0u);
         if (HAL_TIM_PWM_Start(servo->htim, servo->channel) != HAL_OK) {
             Error_Handler();
@@ -127,7 +191,7 @@ void Servo_Init(void) {
 
 void Servo_SetAngle(servo_id_t id, int16_t angle) {
     const ServoChannel* servo = ChannelOf(id);
-    if (servo == NULL) {
+    if (servo == NULL || servo->htim == NULL) {
         return;
     }
     __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, AngleToPulse(servo, angle));
@@ -135,7 +199,7 @@ void Servo_SetAngle(servo_id_t id, int16_t angle) {
 
 void Servo_SetPulse(servo_id_t id, uint16_t pulse_us) {
     const ServoChannel* servo = ChannelOf(id);
-    if (servo == NULL) {
+    if (servo == NULL || servo->htim == NULL) {
         return;
     }
     __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, ClampTravel(servo, pulse_us));

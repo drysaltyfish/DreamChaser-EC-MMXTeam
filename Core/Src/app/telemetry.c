@@ -29,8 +29,10 @@ void Telemetry_SendReady(proto_link_t link) {
     ProtoReady ready = {
         .version_major = PROTO_VERSION_MAJOR,
         .version_minor = PROTO_VERSION_MINOR,
-        .flags = (link == PROTO_LINK_PI) ? (uint8_t)PROTO_READY_HAS_GIMBAL
-                                         : (uint8_t)(PROTO_READY_HAS_CHASSIS | PROTO_READY_HAS_MOTOR_TELEMETRY),
+        .flags = (link == PROTO_LINK_PI)
+                     ? (uint8_t)PROTO_READY_HAS_GIMBAL
+                     : (uint8_t)(PROTO_READY_HAS_CHASSIS | PROTO_READY_HAS_MOTOR_TELEMETRY |
+                                 PROTO_READY_HAS_ARM),
     };
 
     ProtoFrame frame;
@@ -73,6 +75,28 @@ void Telemetry_SendChassisStatus(uint32_t now) {
     ProtoFrame frame;
     Protocol_MakeChassisStatus(&frame, &message);
     (void)TxQueue_Send(PROTO_LINK_BT, &frame);
+}
+
+void Telemetry_SendArmStatus(proto_link_t link, uint32_t now) {
+    MotionStatus status;
+    MotionRuntime_GetStatus(&status, now);
+
+    ProtoArmStatus message = {
+        .arm_state = status.arm_state,
+        .owner = status.owner,
+        .error_count = status.error_count,
+        .flags = status.flags,
+    };
+    for (uint32_t i = 0u; i < (uint32_t)PROTO_ARM_JOINT_COUNT; i++) {
+        message.angle[i] = status.arm_angle[i];
+    }
+    if (!status.arm_commanded) {
+        message.flags |= (uint8_t)PROTO_STATUS_ARM_NOT_COMMANDED;
+    }
+
+    ProtoFrame frame;
+    Protocol_MakeArmStatus(&frame, &message);
+    (void)TxQueue_Send(link, &frame);
 }
 
 void Telemetry_SendStatuses(uint32_t now) {

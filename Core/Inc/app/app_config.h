@@ -30,7 +30,7 @@ extern UART_HandleTypeDef huart5;
 /* Task priorities (FreeRTOS numbering: larger runs first). */
 #define APP_TASK_PRIORITY_LINK 5u
 #define APP_TASK_PRIORITY_COMMAND 4u
-#define APP_TASK_PRIORITY_GIMBAL 3u
+#define APP_TASK_PRIORITY_POSE 3u
 #define APP_TASK_PRIORITY_CHASSIS 3u
 #define APP_TASK_PRIORITY_TX 2u
 #define APP_TASK_PRIORITY_TELEMETRY 1u
@@ -38,7 +38,7 @@ extern UART_HandleTypeDef huart5;
 /* Task stacks, in words (4 bytes each). */
 #define APP_TASK_STACK_LINK 512u
 #define APP_TASK_STACK_COMMAND 512u
-#define APP_TASK_STACK_GIMBAL 256u
+#define APP_TASK_STACK_POSE 256u
 #define APP_TASK_STACK_CHASSIS 256u
 #define APP_TASK_STACK_TX 512u
 #define APP_TASK_STACK_TELEMETRY 384u
@@ -72,6 +72,20 @@ extern UART_HandleTypeDef huart5;
 #define APP_SERVO_PITCH_PULSE_MIN_US 500u
 #define APP_SERVO_PITCH_PULSE_MAX_US 2500u
 
+/* The arm's five channels are not wired yet: every row below is a placeholder
+ * and driver/servo.c skips a row whose htim is NULL. Fill in the measured
+ * window when the linkage exists; the protocol and the model already use it. */
+#define APP_SERVO_ARM_YAW_PULSE_MIN_US 500u
+#define APP_SERVO_ARM_YAW_PULSE_MAX_US 2500u
+#define APP_SERVO_ARM_JOINT_1_PULSE_MIN_US 500u
+#define APP_SERVO_ARM_JOINT_1_PULSE_MAX_US 2500u
+#define APP_SERVO_ARM_JOINT_2_PULSE_MIN_US 500u
+#define APP_SERVO_ARM_JOINT_2_PULSE_MAX_US 2500u
+#define APP_SERVO_ARM_JOINT_3_PULSE_MIN_US 500u
+#define APP_SERVO_ARM_JOINT_3_PULSE_MAX_US 2500u
+#define APP_SERVO_ARM_GRIPPER_PULSE_MIN_US 500u
+#define APP_SERVO_ARM_GRIPPER_PULSE_MAX_US 2500u
+
 /* Gimbal model: 0.01 degree units.
  *
  * The pan limit is what the yaw window allows, not what the servo allows:
@@ -90,6 +104,22 @@ extern UART_HandleTypeDef huart5;
 #define APP_CHASSIS_ACCEL_PER_S 2.5f
 #define APP_CHASSIS_DECEL_PER_S 3.5f
 #define APP_CHASSIS_ESTOP_DECEL_PER_S 8.0f
+/* Arm joint limits in 0.01 degree units, in proto_arm_joint_t order.
+ *
+ * These are placeholders until the mechanism is measured: the arm has no
+ * feedback, so a per-joint limit is the only thing that keeps a command inside
+ * a sane range. Clamping is reported with ACK_CLAMPED, never silently. */
+#define APP_ARM_YAW_MIN (-9000)
+#define APP_ARM_YAW_MAX (9000)
+#define APP_ARM_JOINT_1_MIN (-9000)
+#define APP_ARM_JOINT_1_MAX (9000)
+#define APP_ARM_JOINT_2_MIN (-9000)
+#define APP_ARM_JOINT_2_MAX (9000)
+#define APP_ARM_JOINT_3_MIN (-9000)
+#define APP_ARM_JOINT_3_MAX (9000)
+#define APP_ARM_GRIPPER_MIN (0)
+#define APP_ARM_GRIPPER_MAX (9000)
+
 #define APP_CHASSIS_DEADZONE 0.02f
 
 #endif /* APP_CONFIG_H */

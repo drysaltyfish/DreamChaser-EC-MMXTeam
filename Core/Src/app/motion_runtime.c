@@ -6,12 +6,14 @@
 #include "semphr.h"
 
 #include "app/app_config.h"
+#include "app/arm_port.h"
 #include "app/chassis_port.h"
 #include "app/gimbal_port.h"
 
 typedef struct {
     MotionArbiter arbiter;
     GimbalState gimbal;
+    ArmState arm;
     ChassisState chassis;
     bool emergency_decelerating;
 } MotionRuntime;
@@ -101,6 +103,12 @@ void MotionRuntime_Init(uint32_t now) {
         .arrival_tolerance_lsb = APP_GIMBAL_ARRIVAL_TOLERANCE_LSB,
         .max_delta_lsb = PROTO_DELTA_LIMIT,
     };
+    const ArmConfig arm_config = {
+        .min = {APP_ARM_YAW_MIN, APP_ARM_JOINT_1_MIN, APP_ARM_JOINT_2_MIN, APP_ARM_JOINT_3_MIN,
+                APP_ARM_GRIPPER_MIN},
+        .max = {APP_ARM_YAW_MAX, APP_ARM_JOINT_1_MAX, APP_ARM_JOINT_2_MAX, APP_ARM_JOINT_3_MAX,
+                APP_ARM_GRIPPER_MAX},
+    };
     const ChassisConfig chassis_config = {
         .accel_per_s = APP_CHASSIS_ACCEL_PER_S,
         .decel_per_s = APP_CHASSIS_DECEL_PER_S,
@@ -113,6 +121,7 @@ void MotionRuntime_Init(uint32_t now) {
     };
 
     Gimbal_Init(&s_runtime.gimbal, &gimbal_config);
+    Arm_Init(&s_runtime.arm, &arm_config);
     Chassis_Init(&s_runtime.chassis, &chassis_config);
     Arbiter_Init(&s_runtime.arbiter, &arbiter_config, now);
     s_runtime.emergency_decelerating = false;
@@ -137,6 +146,9 @@ uint32_t MotionRuntime_PollHeartbeats(uint32_t now) {
     if ((faulted_links & (1u << PROTO_LINK_BT)) != 0u) {
         Chassis_EmergencyStop(&s_runtime.chassis);
         s_runtime.emergency_decelerating = true;
+        /* The operator's link is gone: freeze the arm where it stands. The
+         * channels keep their last pulse, so the pose survives the outage. */
+        Arm_Disable(&s_runtime.arm);
     }
     MotionRuntime_Unlock();
 
@@ -208,6 +220,30 @@ MotionOutcome MotionRuntime_SetVelocity(uint8_t seq, int16_t vx, int16_t vy, int
     return outcome;
 }
 
+MotionOutcome MotionRuntime_SetArmAngles(uint8_t seq, const int16_t* angles, uint32_t now) {
+    MotionRuntime_Lock();
+
+    arbiter_admit_t admit = Arbiter_AdmitArmAngles(&s_runtime.arbiter, seq, now);
+    MotionOutcome outcome = MakeOutcome(ConvertAdmit(admit),
+                                        &s_runtime.arbiter.channel[ARBITER_ACTUATOR_ARM],
+                                        &s_runtime.arbiter);
+
+    if (outcome.result == MOTION_RESULT_ACCEPTED) {
+        /* The arm has no interpolation and no arrival detection: the servo runs
+         * its own position loop, so the accepted angle is the equivalent
+         * position and is reported back verbatim by ARM_STATUS. */
+        uint8_t flags = PROTO_ACK_ACCEPTED;
+        if (Arm_SetAngles(&s_runtime.arm, angles)) {
+            flags |= PROTO_ACK_CLAMPED;
+        }
+        Arbiter_SetAckFlags(&s_runtime.arbiter, ARBITER_ACTUATOR_ARM, flags);
+        outcome.ack_flags = flags;
+    }
+
+    MotionRuntime_Unlock();
+    return outcome;
+}
+
 MotionModeOutcome MotionRuntime_SetMode(proto_link_t link, uint8_t mode, uint32_t now) {
     MotionRuntime_Lock();
     bool was_emergency = s_runtime.arbiter.estop_latched;
@@ -216,6 +252,10 @@ MotionModeOutcome MotionRuntime_SetMode(proto_link_t link, uint8_t mode, uint32_
     if (result == ARBITER_MODE_OK) {
         if (mode == PROTO_MODE_GIMBAL_TRACKING) {
             Gimbal_Enable(&s_runtime.gimbal);
+        } else if (mode == PROTO_MODE_ARM) {
+            /* Entry enables writes; the first tick re-asserts whatever angles
+             * the model already holds (the last commanded pose, not zero). */
+            Arm_Enable(&s_runtime.arm);
         } else if (link == PROTO_LINK_PI || was_emergency) {
             /* A Pi release, or any release of the global emergency stop, stops
              * the gimbal where it stands. A Bluetooth-only release must not
@@ -223,6 +263,12 @@ MotionModeOutcome MotionRuntime_SetMode(proto_link_t link, uint8_t mode, uint32_
              * the servo keeps its last pulse and holds the axis. */
             Gimbal_Disable(&s_runtime.gimbal);
             Arbiter_SetFeedback(&s_runtime.arbiter, s_runtime.arbiter.chassis_stopped, true);
+        }
+
+        /* A BT release frees the chassis and the arm; a Pi release must not
+         * touch an arm the other operator is holding. */
+        if (mode != PROTO_MODE_ARM && (link == PROTO_LINK_BT || was_emergency)) {
+            Arm_Disable(&s_runtime.arm);
         }
     }
 
@@ -240,6 +286,7 @@ void MotionRuntime_EmergencyStop(void) {
      * model stops tracking, and because nothing is released the servo keeps its
      * last pulse and holds the axis up. */
     Gimbal_Disable(&s_runtime.gimbal);
+    Arm_Disable(&s_runtime.arm);
 
     Arbiter_SetFeedback(&s_runtime.arbiter, s_runtime.arbiter.chassis_stopped, true);
     Chassis_EmergencyStop(&s_runtime.chassis);
@@ -280,6 +327,22 @@ void MotionRuntime_TickGimbal(uint32_t now) {
      * holding, which is the whole point of never releasing. */
     if (s_runtime.gimbal.enabled) {
         GimbalPort_Write(pan, tilt);
+    }
+    MotionRuntime_Unlock();
+}
+
+void MotionRuntime_TickArm(uint32_t now) {
+    (void)now;
+
+    MotionRuntime_Lock();
+
+    /* Writing the retained angles is the whole control law: there is no ramp
+     * and no target to converge to. A disabled or never-commanded arm writes
+     * nothing, so arming never yanks the mechanism to the model's reset value. */
+    if (s_runtime.arm.enabled && s_runtime.arm.commanded) {
+        int16_t angles[PROTO_ARM_JOINT_COUNT];
+        Arm_GetAngles(&s_runtime.arm, angles);
+        ArmPort_Write(angles);
     }
     MotionRuntime_Unlock();
 }
@@ -337,6 +400,10 @@ void MotionRuntime_GetStatus(MotionStatus* status, uint32_t now) {
     int16_t tilt = 0;
     Gimbal_GetActual(&s_runtime.gimbal, &pan, &tilt);
 
+    int16_t arm_angle[PROTO_ARM_JOINT_COUNT];
+    Arm_GetAngles(&s_runtime.arm, arm_angle);
+    bool arm_commanded = Arm_IsCommanded(&s_runtime.arm);
+
     float vx = 0.0f;
     float vy = 0.0f;
     float omega = 0.0f;
@@ -367,6 +434,11 @@ void MotionRuntime_GetStatus(MotionStatus* status, uint32_t now) {
     status->motion_state = (uint8_t)s_runtime.arbiter.motion_state;
     status->pan = pan;
     status->tilt = tilt;
+    status->arm_state = (uint8_t)s_runtime.arbiter.arm_state;
+    status->arm_commanded = arm_commanded;
+    for (uint32_t i = 0u; i < (uint32_t)PROTO_ARM_JOINT_COUNT; i++) {
+        status->arm_angle[i] = arm_angle[i];
+    }
     status->velocity_x = UnitToMilli(vx);
     status->velocity_y = UnitToMilli(vy);
     status->omega = UnitToMilli(omega);

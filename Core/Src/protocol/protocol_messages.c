@@ -62,7 +62,7 @@ bool Protocol_ParseSetMode(const ProtoFrame* frame, uint8_t* mode) {
 
     uint8_t value = frame->data[0];
     if (value != PROTO_MODE_RELEASE && value != PROTO_MODE_GIMBAL_TRACKING &&
-        value != PROTO_MODE_EMERGENCY_STOP) {
+        value != PROTO_MODE_EMERGENCY_STOP && value != PROTO_MODE_ARM) {
         return false;
     }
 
@@ -96,6 +96,19 @@ bool Protocol_ParseSetTargetStream(const ProtoFrame* frame, ProtoSetTargetStream
         message->tilt[i] = ReadInt16Le(&point[2]);
     }
 
+    return true;
+}
+
+bool Protocol_ParseSetArmAngles(const ProtoFrame* frame, ProtoSetArmAngles* message) {
+    if (frame == NULL || message == NULL ||
+        frame->data_len != (uint8_t)(1u + 2u * PROTO_ARM_JOINT_COUNT)) {
+        return false;
+    }
+
+    message->seq = frame->data[0];
+    for (uint32_t i = 0u; i < (uint32_t)PROTO_ARM_JOINT_COUNT; i++) {
+        message->angle[i] = ReadInt16Le(&frame->data[1u + 2u * i]);
+    }
     return true;
 }
 
@@ -163,6 +176,17 @@ void Protocol_MakeReady(ProtoFrame* frame, const ProtoReady* ready) {
     frame->data[0] = ready->version_major;
     frame->data[1] = ready->version_minor;
     frame->data[2] = ready->flags;
+}
+
+void Protocol_MakeArmStatus(ProtoFrame* frame, const ProtoArmStatus* status) {
+    PrepareFrame(frame, PROTO_CMD_ARM_STATUS, (uint8_t)(5u + 2u * PROTO_ARM_JOINT_COUNT));
+    frame->data[0] = status->arm_state;
+    frame->data[1] = status->owner;
+    for (uint32_t i = 0u; i < (uint32_t)PROTO_ARM_JOINT_COUNT; i++) {
+        WriteInt16Le(&frame->data[2u + 2u * i], status->angle[i]);
+    }
+    WriteUint16Le(&frame->data[2u + 2u * PROTO_ARM_JOINT_COUNT], status->error_count);
+    frame->data[4u + 2u * PROTO_ARM_JOINT_COUNT] = status->flags;
 }
 
 void Protocol_MakeMotorStatus(ProtoFrame* frame, const ProtoMotorStatus* status) {

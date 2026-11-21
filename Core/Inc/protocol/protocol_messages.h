@@ -35,6 +35,20 @@ typedef struct {
 } ProtoSetTargetStream;
 
 typedef struct {
+    uint8_t seq;
+    /** Joint angles in 0.01 degree units, in proto_arm_joint_t order. */
+    int16_t angle[PROTO_ARM_JOINT_COUNT];
+} ProtoSetArmAngles;
+
+typedef struct {
+    uint8_t arm_state;
+    uint8_t owner;
+    int16_t angle[PROTO_ARM_JOINT_COUNT];
+    uint16_t error_count;
+    uint8_t flags;
+} ProtoArmStatus;
+
+typedef struct {
     uint8_t gimbal_state;
     uint8_t owner;
     int16_t pan;
@@ -71,6 +85,7 @@ bool Protocol_ParseSetDelta(const ProtoFrame* frame, ProtoSetDelta* message);
 bool Protocol_ParseSetVelocity(const ProtoFrame* frame, ProtoSetVelocity* message);
 bool Protocol_ParseSetMode(const ProtoFrame* frame, uint8_t* mode);
 bool Protocol_ParseSetTargetStream(const ProtoFrame* frame, ProtoSetTargetStream* message);
+bool Protocol_ParseSetArmAngles(const ProtoFrame* frame, ProtoSetArmAngles* message);
 
 void Protocol_MakeAck(ProtoFrame* frame, uint8_t command, uint8_t seq, uint8_t flags);
 void Protocol_MakeAckMotion(ProtoFrame* frame, uint8_t seq, uint8_t motion_state, uint8_t flags);
@@ -81,5 +96,6 @@ void Protocol_MakeGimbalStatus(ProtoFrame* frame, const ProtoGimbalStatus* statu
 void Protocol_MakeChassisStatus(ProtoFrame* frame, const ProtoChassisStatus* status);
 void Protocol_MakeReady(ProtoFrame* frame, const ProtoReady* ready);
 void Protocol_MakeMotorStatus(ProtoFrame* frame, const ProtoMotorStatus* status);
+void Protocol_MakeArmStatus(ProtoFrame* frame, const ProtoArmStatus* status);
 
 #endif /* PROTOCOL_MESSAGES_H */

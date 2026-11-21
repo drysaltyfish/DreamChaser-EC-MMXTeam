@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "motion/arm.h"
 #include "motion/chassis.h"
 #include "motion/gimbal.h"
 #include "motion/motion_arbiter.h"
@@ -61,6 +62,9 @@ typedef struct {
     uint8_t motion_state;
     int16_t pan;
     int16_t tilt;
+    uint8_t arm_state;
+    bool arm_commanded;
+    int16_t arm_angle[PROTO_ARM_JOINT_COUNT];
     int16_t velocity_x;
     int16_t velocity_y;
     int16_t omega;
@@ -80,6 +84,15 @@ MotionOutcome MotionRuntime_SetDelta(uint8_t seq, int16_t delta_pan, int16_t del
 MotionOutcome MotionRuntime_SetPath(uint8_t seq, const GimbalPoint* points, uint8_t count, uint32_t now);
 MotionOutcome MotionRuntime_SetVelocity(uint8_t seq, int16_t vx, int16_t vy, int16_t omega, uint32_t now);
 
+/**
+ * Absolute angles for the five arm joints, in proto_arm_joint_t order.
+ *
+ * Refused with DENIED unless the arm mode is active; refused with BUSY while
+ * another actuator owns the motion resource. Accepted angles are clamped to the
+ * per-joint limits and reported through ACK_CLAMPED.
+ */
+MotionOutcome MotionRuntime_SetArmAngles(uint8_t seq, const int16_t* angles, uint32_t now);
+
 MotionModeOutcome MotionRuntime_SetMode(proto_link_t link, uint8_t mode, uint32_t now);
 void MotionRuntime_EmergencyStop(void);
 bool MotionRuntime_IsEmergency(void);
@@ -88,6 +101,7 @@ bool MotionRuntime_IsEmergency(void);
 void MotionRuntime_NoteError(void);
 
 void MotionRuntime_TickGimbal(uint32_t now);
+void MotionRuntime_TickArm(uint32_t now);
 void MotionRuntime_TickChassis(uint32_t now);
 
 void MotionRuntime_GetStatus(MotionStatus* status, uint32_t now);
