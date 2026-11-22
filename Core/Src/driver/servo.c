@@ -39,10 +39,17 @@
  * The five arm rows are bound to TIM5/TIM12 now. Their travel windows in
  * app_config.h are still placeholders (500..2500 us): no arm linkage has been
  * measured, so nothing is taken away from the servo's own stroke yet.
+ *
+ *   initial_pulse_us
+ *       the pulse written once at power-on, clamped to the travel window. It
+ *       holds the mechanism at a known pose from the first PWM period instead
+ *       of leaving it limp until the host sends a command. Each row may name a
+ *       different value; all seven use SERVO_INITIAL_PULSE_US today.
  */
 typedef struct {
     TIM_HandleTypeDef* htim;
     uint32_t channel;
+    uint16_t initial_pulse_us; /* power-on hold, clamped to the travel window */
     int16_t angle_min; /* 0.01 degree units, may be negative */
     int16_t angle_max;
     uint16_t pulse_min_us;
@@ -57,6 +64,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim9,
             .channel = TIM_CHANNEL_1,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -69,6 +77,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim9,
             .channel = TIM_CHANNEL_2,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = 0,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -81,6 +90,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim12,
             .channel = TIM_CHANNEL_1,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -93,6 +103,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim5,
             .channel = TIM_CHANNEL_1,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -105,6 +116,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim5,
             .channel = TIM_CHANNEL_2,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -117,6 +129,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim5,
             .channel = TIM_CHANNEL_3,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -129,6 +142,7 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         {
             .htim = &htim12,
             .channel = TIM_CHANNEL_2,
+            .initial_pulse_us = SERVO_INITIAL_PULSE_US,
             .angle_min = 0,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -192,7 +206,10 @@ void Servo_Init(void) {
             /* A row without a timer (declared but unwired); nothing to start. */
             continue;
         }
-        __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 0u);
+        /* Start on the row's power-on pulse, not on 0%: the mechanism is held
+         * from the first PWM period, and the clamp keeps a bad row value from
+         * driving the linkage past its window. */
+        __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, ClampTravel(servo, servo->initial_pulse_us));
         if (HAL_TIM_PWM_Start(servo->htim, servo->channel) != HAL_OK) {
             Error_Handler();
         }

@@ -14,6 +14,16 @@
 #define SERVO_PULSE_MAX_US 2500u
 
 /**
+ * Pulse every channel is driven with before the first command.
+ *
+ * Servo_Init writes this value and starts PWM, so the mechanism is held at a
+ * known pose from the first period instead of hanging limp until the host sends
+ * something. It is clamped to the row's travel window exactly like any other
+ * write. A row can name a different value; today all seven rows use 500 us.
+ */
+#define SERVO_INITIAL_PULSE_US 500u
+
+/**
  * One id per physical servo.
  *
  * The ids index the channel table in driver/servo.c, so the order is part of
@@ -39,7 +49,7 @@ typedef enum {
     SERVO_COUNT = 7
 } servo_id_t;
 
-/** Starts every configured channel at 0% duty, so all servos stay idle. */
+/** Writes every channel's power-on pulse and starts PWM, so each servo holds. */
 void Servo_Init(void);
 
 /** Writes an absolute angle in 0.01 degree units, clamped to the channel travel. */
