@@ -201,13 +201,14 @@ TIM8 PWM。
 一行，写清定时器、通道、角度行程、脉宽端点和方向取反。**加一个舵机 = 加一行表项
 加一个 id**，换定时器也只是改数据而不是改模块。
 
-- 当前两行已绑定：`SERVO_GIMBAL_YAW` = TIM9_CH1 / PE5（pan），
+- 云台两行：`SERVO_GIMBAL_YAW` = TIM9_CH1 / PE5（pan），
   `SERVO_GIMBAL_PITCH` = TIM9_CH2 / PE6（tilt）
-- 另有五行机械臂舵机（`SERVO_ARM_YAW` / `SERVO_ARM_JOINT_1..3` /
-  `SERVO_ARM_GRIPPER`）`htim = NULL`：id、角度行程与脉宽窗口都已就位，
-  `Servo_Init` 与每次写入都会跳过未绑定行，接实机时只改这五行的定时器/通道端点
-- 50 Hz：PSC = 168-1、ARR = 20000-1；167.936 MHz / 168 / 20000 ≈ 49.98 Hz，
-  比较值 1 个计数约 1.0004 µs
+- 机械臂五行：`SERVO_ARM_JOINT_1..3` = TIM5_CH1..CH3 / PA0..PA2（自下而上 1..3 号
+  关节），`SERVO_ARM_YAW` = TIM12_CH1 / PB14（转盘），`SERVO_ARM_GRIPPER` =
+  TIM12_CH2 / PB15（夹爪）
+- 50 Hz：TIM9 在 APB2（167.936 MHz，PSC = 168-1），TIM5/TIM12 在 APB1（83.968 MHz，
+  PSC = 84-1），三个定时器都是 ARR = 20000-1，比较值 1 个计数约 1.0004 µs，
+  刷新约 49.98 Hz。**APB1 定时器不能照抄 TIM9 的 168-1，否则只有 25 Hz。**
 - 比较值就是脉宽微秒数。每个通道有两组数，互不混用：
   - **标定**（表里的 `pulse_min_us` / `pulse_max_us`）：舵机自己 500..2500 µs 满行程
     对应哪段角度（`angle_min` / `angle_max`），角度刻度由它推出；
@@ -228,24 +229,22 @@ TIM8 PWM。
   标定端点或 `inverted`；`Servo_SetPulse(id, us)` 用于直接试单个舵机（同样受窗口限制）
 - `GimbalPort` 现在只剩“云台两轴 → 两个舵机 id”的映射，脉宽运算全部下沉到舵机模块
 
-### 机械臂（协议与绑定已就位，硬件留空）
+### 机械臂（已接线，限位待标定）
 
 机械臂有五个舵机：转盘（yaw，带动整条臂旋转）、自下而上的三个水平轴关节、
-夹爪。协议 **2.2** 已经定义 `SET_ARM_ANGLES(0x07)` / `GET_ARM_POSITIONS(0x08)` /
+夹爪。协议 **2.2** 定义了 `SET_ARM_ANGLES(0x07)` / `GET_ARM_POSITIONS(0x08)` /
 `ARM_STATUS(0x89)` 与 `SET_MODE(4)`；模型在 `motion/arm.c`，绑定在
 `app/arm_port.c`，舵机 id 在 `servo.h`，五行的脉宽窗口与关节限位在
 `app_config.h`。
 
-当前这五行是**未绑定**的（`htim = NULL`）：协议、模型、仲裁与状态机都能工作，
-只是不落到硬件。接实机的步骤：
+通道表的五行已经绑定：TIM5_CH1..CH3 → `joint_1..3`，TIM12_CH1 → `yaw`，
+TIM12_CH2 → `gripper`。TIM5/TIM12 在 `Fusai.ioc` 里按 50 Hz 配置（APB1，
+PSC = 84-1、ARR = 20000-1），`main.c` 的 `MX_TIM5_Init` / `MX_TIM12_Init`
+是同一份配置的生成结果；`htim5`/`htim12` 的 extern 在 `main.h` 的 USER CODE 区。
 
-1. 在 CubeMX 里配置第二组 50 Hz PWM（F407 上 TIM5 的 CH1..CH4 即 PA0..PA3，
-   当前空闲；第五个通道需要另一个定时器通道），重新生成代码；
-2. 把 `servo.c` 五行里的 `htim/channel` 和标定端点填上；
-3. 把 `APP_SERVO_ARM_*_PULSE_*_US` 与 `APP_ARM_*_MIN/MAX` 改成实测值；
-4. 复核 `arm_port.c` 的“关节 → 舵机 id”绑定。
-
-舵机模块、协议、仲裁器和 SDK 都不需要再改。
+接实车还需要标定：`APP_SERVO_ARM_*_PULSE_*_US`（机构窗口）、
+`APP_ARM_*_MIN/MAX`（关节限位），以及每行的 `angle_min/max` 与 `inverted`。
+协议、仲裁、模型和 SDK 不需要再改。
 
 ## 运行概览
 
@@ -294,8 +293,8 @@ flags 为 `HAS_CHASSIS | HAS_MOTOR_TELEMETRY | HAS_ARM`。客户端晚连接时�
 
 ## 已知限制
 
-- 机械臂五个舵机的通道行仍是 `htim = NULL` 的占位（未接线），关节限位与脉宽
-  窗口也是占位值；协议、模型和绑定已完整，SDK 可先联调。
+- 机械臂五个舵机已接线（TIM5/TIM12），但关节限位、五段脉宽窗口与舵机标定端点
+  仍是占位值（±90°、500..2500 µs），需要按实车机构标定；位置仍是最后命令值。
 - 云台舵机使用 500..2500 µs 标定映射；YAW 的机构窗口是 500..2100 µs，对应 +54°。
   窗口在 `app_config.h` 的 `APP_SERVO_YAW_PULSE_*_US`，模型限位在
   `APP_GIMBAL_PAN_MAX`，两者要一起改（没有编译期校验）。

@@ -9,8 +9,14 @@
  * The channel table is the entire configuration of the servo bank: one row per
  * servo. Adding a servo is one row here plus one id in servo.h - the timer,
  * channel, travel, pulse endpoints and direction all come from the row, so a
- * second timer (the arm will need TIM5, TIM9 has only two channels) is a data
- * change rather than a rewrite.
+ * second timer (the arm uses TIM5 and TIM12; TIM9 has only two channels) is a
+ * data change rather than a rewrite.
+ *
+ * All three timers produce the same ~1 us tick, but not from the same prescaler:
+ * TIM9 hangs off APB2 (167.936 MHz timer clock, PSC = 168-1), while TIM5 and
+ * TIM12 hang off APB1 (83.968 MHz, PSC = 84-1). Copying 168-1 onto an APB1 timer
+ * would halve the refresh rate to 25 Hz, so the prescaler belongs to the timer
+ * configuration, not to this table.
  *
  * A row states two different things, and they must not be confused:
  *
@@ -29,6 +35,10 @@
  * Only the yaw linkage is restricted today: the camera head collides with the
  * frame above 2100 us, which is why its row stops 400 us short of the servo's
  * own 2500 us endpoint.
+ *
+ * The five arm rows are bound to TIM5/TIM12 now. Their travel windows in
+ * app_config.h are still placeholders (500..2500 us): no arm linkage has been
+ * measured, so nothing is taken away from the servo's own stroke yet.
  */
 typedef struct {
     TIM_HandleTypeDef* htim;
@@ -69,8 +79,8 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         },
     [SERVO_ARM_YAW] =
         {
-            .htim = NULL,
-            .channel = 0u,
+            .htim = &htim12,
+            .channel = TIM_CHANNEL_1,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -81,8 +91,8 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         },
     [SERVO_ARM_JOINT_1] =
         {
-            .htim = NULL,
-            .channel = 0u,
+            .htim = &htim5,
+            .channel = TIM_CHANNEL_1,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -93,8 +103,8 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         },
     [SERVO_ARM_JOINT_2] =
         {
-            .htim = NULL,
-            .channel = 0u,
+            .htim = &htim5,
+            .channel = TIM_CHANNEL_2,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -105,8 +115,8 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         },
     [SERVO_ARM_JOINT_3] =
         {
-            .htim = NULL,
-            .channel = 0u,
+            .htim = &htim5,
+            .channel = TIM_CHANNEL_3,
             .angle_min = -9000,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -117,8 +127,8 @@ static const ServoChannel s_servos[SERVO_COUNT] = {
         },
     [SERVO_ARM_GRIPPER] =
         {
-            .htim = NULL,
-            .channel = 0u,
+            .htim = &htim12,
+            .channel = TIM_CHANNEL_2,
             .angle_min = 0,
             .angle_max = 9000,
             .pulse_min_us = SERVO_PULSE_MIN_US,
@@ -179,7 +189,7 @@ void Servo_Init(void) {
     for (uint32_t i = 0u; i < (uint32_t)SERVO_COUNT; i++) {
         const ServoChannel* servo = &s_servos[i];
         if (servo->htim == NULL) {
-            /* Declared but not wired yet; nothing to start. */
+            /* A row without a timer (declared but unwired); nothing to start. */
             continue;
         }
         __HAL_TIM_SET_COMPARE(servo->htim, servo->channel, 0u);

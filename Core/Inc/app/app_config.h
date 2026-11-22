@@ -72,9 +72,9 @@ extern UART_HandleTypeDef huart5;
 #define APP_SERVO_PITCH_PULSE_MIN_US 500u
 #define APP_SERVO_PITCH_PULSE_MAX_US 2500u
 
-/* The arm's five channels are not wired yet: every row below is a placeholder
- * and driver/servo.c skips a row whose htim is NULL. Fill in the measured
- * window when the linkage exists; the protocol and the model already use it. */
+/* The arm's five channels are wired to TIM5/TIM12; only these travel windows
+ * are placeholders until the linkage is measured. Fill them in when the arm
+ * exists; the protocol, the model and the servo table already use them. */
 #define APP_SERVO_ARM_YAW_PULSE_MIN_US 500u
 #define APP_SERVO_ARM_YAW_PULSE_MAX_US 2500u
 #define APP_SERVO_ARM_JOINT_1_PULSE_MIN_US 500u

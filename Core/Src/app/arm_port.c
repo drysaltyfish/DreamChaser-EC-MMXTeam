@@ -8,7 +8,8 @@
  *
  * Reordering the physical arm or swapping two channels is this table only; the
  * model only knows joint indices in proto_arm_joint_t order. The five arm rows
- * are currently unbound (htim == NULL), so Servo_SetAngle keeps them inert. */
+ * are bound to TIM5 CH1..CH3 and TIM12 CH1/CH2; if that changes, this table and
+ * the row order must be changed together. */
 static const servo_id_t s_joint_servo[ARM_JOINT_COUNT] = {
     [PROTO_ARM_JOINT_YAW] = SERVO_ARM_YAW,
     [PROTO_ARM_JOINT_1] = SERVO_ARM_JOINT_1,

@@ -18,8 +18,8 @@
  *
  * The ids index the channel table in driver/servo.c, so the order is part of
  * the interface: append a new servo at the end and add the matching row.
- * The gimbal contributes two rows; the arm contributes five more, whose rows
- * are currently unbound (no timer yet) and therefore inert.
+ * The gimbal contributes two rows; the arm contributes five more, bound to
+ * TIM5 CH1..CH3 (joints 1..3) and TIM12 CH1/CH2 (yaw, gripper).
  *
  * The bank has no release call on purpose. A hobby servo only lets go when it
  * loses power, so the firmware never drives a compare back to 0 after the first

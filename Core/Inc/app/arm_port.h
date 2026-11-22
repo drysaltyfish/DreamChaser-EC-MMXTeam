@@ -7,9 +7,9 @@
  * Adapter from the arm model to the servo bank.
  *
  * The binding ("joint N is driven by this servo id") lives in arm_port.c as one
- * row per joint, exactly like the gimbal's two-row mapping. The servo rows
- * themselves are still unbound, so a write is a no-op until the linkage is
- * wired - the protocol, the model and the state machine do not change then.
+ * row per joint, exactly like the gimbal's two-row mapping. The servo rows are
+ * bound to TIM5/TIM12; this table decides which joint lands on which servo id,
+ * so swapping two channels is this table plus the servo rows, nothing else.
  */
 void ArmPort_Write(const int16_t angles[ARM_JOINT_COUNT]);
 
